@@ -28,6 +28,7 @@ class AnalyzeResponse(BaseModel):
     detector_version: str
     logged: bool
     created_at: str
+    redactions: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class Event(BaseModel):

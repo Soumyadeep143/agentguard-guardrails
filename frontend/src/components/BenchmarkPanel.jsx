@@ -74,6 +74,7 @@ export default function BenchmarkPanel() {
 
       <section className="benchmark__section">
         <h3>Detection by attack category</h3>
+        <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -101,6 +102,7 @@ export default function BenchmarkPanel() {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section className="benchmark__section">
@@ -109,6 +111,7 @@ export default function BenchmarkPanel() {
           The block threshold is a policy choice, not a truth. This table is computed from the same scores, so you can
           pick the point that fits your traffic.
         </p>
+        <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -127,6 +130,7 @@ export default function BenchmarkPanel() {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section className="benchmark__section benchmark__two">

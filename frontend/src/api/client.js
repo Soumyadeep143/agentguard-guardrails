@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch(path, { method = "GET", body, timeoutMs = 30000 } = {}) {
+export async function apiFetch(path, { method = "GET", body, timeoutMs = 30000, allowStatus = [] } = {}) {
   const url = `${API_BASE}${path}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -32,7 +32,7 @@ export async function apiFetch(path, { method = "GET", body, timeoutMs = 30000 }
     throw new ApiError(`Could not reach the API at ${API_BASE}.`, { url, kind: "network" });
   }
   clearTimeout(timer);
-  if (!response.ok) {
+  if (!response.ok && !allowStatus.includes(response.status)) {
     let detail = "";
     try {
       const payload = await response.json();
@@ -53,4 +53,10 @@ export const getEvents = (limit = 40, decision = null) =>
   apiFetch(`/api/events?limit=${limit}${decision ? `&decision=${decision}` : ""}`);
 export const getEventStats = () => apiFetch("/api/events/stats");
 export const getBenchmark = () => apiFetch("/api/benchmark", { timeoutMs: 60000 });
+
+// 403 and 202 are decisions, not failures: the body carries the trace either way.
+export const runPipeline = (payload) =>
+  apiFetch("/api/pipeline/run", { method: "POST", body: payload, timeoutMs: 45000, allowStatus: [202, 403] });
+export const getPipelineRuns = (limit = 10) => apiFetch(`/api/pipeline/runs?limit=${limit}`);
+export const getPipelineStats = () => apiFetch("/api/pipeline/stats");
 export const runBenchmark = () => apiFetch("/api/benchmark/run", { method: "POST", timeoutMs: 90000 });

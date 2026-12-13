@@ -1,0 +1,34 @@
+"""The guarded request path, exposed so enforcement can be verified from outside."""
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import JSONResponse
+
+from app import config
+from app.services import events, pipeline
+
+router = APIRouter(tags=["pipeline"])
+
+
+@router.post("/pipeline/run")
+async def run_pipeline(payload: dict, request: Request):
+    """Inspect the message and every retrieved document, then (only then) call the model."""
+    result = pipeline.run(
+        payload,
+        request.app.state.classifier,
+        request.app.state.model,
+        config.DETECTOR_CONFIG,
+        config.MAX_TEXT_CHARS,
+    )
+    events.record_pipeline(result)
+    return JSONResponse(status_code=result["http_status"], content=result)
+
+
+@router.get("/pipeline/runs")
+async def pipeline_runs(limit: int = Query(20, ge=1, le=100)):
+    return {"items": events.list_pipeline_runs(limit), "limit": limit}
+
+
+@router.get("/pipeline/stats")
+async def pipeline_stats(request: Request):
+    model = request.app.state.model
+    return {"model_invocations_total": model.invocations, "last_input_sha256": model.last_input_sha256}

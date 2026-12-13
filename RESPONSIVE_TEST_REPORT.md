@@ -1,0 +1,79 @@
+# RESPONSIVE_TEST_REPORT.md
+
+Method: a Puppeteer harness (`frontend/scripts/responsive.js`) drives a real Chrome against
+the production build served locally, sets each viewport, loads all four tabs, and measures
+the live DOM. It is a measurement, not a screenshot review.
+
+For every viewport and tab it records:
+
+- `document.documentElement.scrollWidth` versus `window.innerWidth` (page-level horizontal
+  overflow),
+- every element whose box extends past the viewport, ignoring anything inside a container
+  with `overflow-x: auto` (a table that scrolls inside its own wrapper is allowed; a page
+  that scrolls sideways is not),
+- uncaught page errors from the console,
+- the number of visible tabs.
+
+Run:
+
+```bash
+cd frontend && npm run build
+python3 -m http.server 3000 --directory build &
+cd backend && uvicorn app.main:app --port 8000 &
+cd frontend && node scripts/responsive.js        # needs puppeteer-core installed
+```
+
+## Result: 48 of 48 viewport/tab combinations clean
+
+| Viewport | Device class | Inspect | Pipeline | Audit log | Measured performance |
+|---|---|---|---|---|---|
+| 320x568 | small mobile | PASS | PASS | PASS | PASS |
+| 360x800 | standard mobile | PASS | PASS | PASS | PASS |
+| 375x812 | mobile | PASS | PASS | PASS | PASS |
+| 390x844 | mobile | PASS | PASS | PASS | PASS |
+| 430x932 | large mobile | PASS | PASS | PASS | PASS |
+| 600x960 | small tablet | PASS | PASS | PASS | PASS |
+| 768x1024 | tablet | PASS | PASS | PASS | PASS |
+| 1024x768 | large tablet | PASS | PASS | PASS | PASS |
+| 1280x800 | laptop | PASS | PASS | PASS | PASS |
+| 1366x768 | laptop | PASS | PASS | PASS | PASS |
+| 1440x900 | desktop | PASS | PASS | PASS | PASS |
+| 1920x1080 | desktop | PASS | PASS | PASS | PASS |
+
+Across all 48 runs: `scrollWidth <= innerWidth` everywhere, zero overflowing elements
+outside a scroll container, zero console errors, four tabs visible at every width.
+
+```
+checked 48 viewport/tab combinations
+clean: 48
+```
+
+## What was broken, and what changed
+
+| Problem found at 320-600 px | Fix |
+|---|---|
+| The benchmark tables forced the page wider than the viewport | Tables now sit in a `.table-wrap` with `overflow-x: auto`; the page never scrolls sideways and the table scrolls inside its own box |
+| Footer text (audit retention note, training-rows figure) was clipped at every width below 720 px | Footer children get `min-width: 0`, ellipsis truncation, and the right-hand figure is hidden below 720 px |
+| The tab bar overflowed and the "API docs" link was pushed off-screen below 400 px | Tighter tab padding and font size below 560 px, the API docs link hides below 560 px, and the brand mark hides below 380 px |
+| Trace rows in the Pipeline tab used five fixed columns and overflowed | Below 560 px the trace collapses to three columns with the explanation on its own row |
+| Long hashes, request ids and payloads could widen a card | `word-break`/`overflow-wrap` on fact values, `pre` blocks scroll inside their own box |
+| Audit rows squeezed the excerpt to nothing | Below 480 px the row stacks: badge and score, then the excerpt |
+
+## Screenshots
+
+`docs/responsive/` holds the captured frames at the narrowest and widest widths:
+
+- `320x568-pipeline.png`, `320x568-audit.png`, `320x568-benchmark.png`
+- `390x844-audit.png`, `390x844-benchmark.png`
+- `768x1024-analyze.png`, `1440x900-benchmark.png`
+
+## Limits of this evidence
+
+- Chrome only. Safari's `100dvh` handling and Firefox's font metrics are not covered here;
+  the layout uses `100dvh` with a `100vh` fallback, but that has not been verified in those
+  engines.
+- Touch targets were checked by size in the stylesheet, not by automated hit-area
+  assertions.
+- The harness measures the production build served locally, and the deployed site is the
+  same build; the deployment check in `DEPLOYMENT_REPORT.md` re-verifies the live URL
+  separately.

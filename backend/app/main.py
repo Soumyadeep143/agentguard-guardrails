@@ -13,8 +13,9 @@ from app import config
 from app.detectors import rules
 from app.detectors.classifier import InjectionClassifier
 from app.detectors.engine import DETECTOR_VERSION
-from app.routes import benchmark, events, guard
+from app.routes import benchmark, events, guard, pipeline as pipeline_routes
 from app.services import events as events_service
+from app.services.pipeline import GuardedModel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("agentguard.api")
@@ -28,6 +29,7 @@ async def lifespan(app: FastAPI):
     app.state.classifier.load()
     app.state.benchmark = None
     app.state.benchmark_at = 0.0
+    app.state.model = GuardedModel()
     app.state.events_ready = events_service.init_db()
     logger.info(
         "startup classifier_loaded=%s rules=%s events_ready=%s",
@@ -63,6 +65,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.include_router(guard.router, prefix="/api")
 app.include_router(events.router, prefix="/api")
 app.include_router(benchmark.router, prefix="/api")
+app.include_router(pipeline_routes.router, prefix="/api")
 
 
 @app.get("/")
@@ -74,6 +77,9 @@ async def root():
         "docs": "/docs",
         "endpoints": [
             "POST /api/guard/analyze",
+            "POST /api/pipeline/run",
+            "GET /api/pipeline/runs",
+            "GET /api/pipeline/stats",
             "GET /api/events?limit=50",
             "GET /api/events/stats",
             "GET /api/benchmark",

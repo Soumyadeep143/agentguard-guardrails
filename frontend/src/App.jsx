@@ -4,9 +4,11 @@ import { API_BASE, getHealth, getMeta } from "./api/client";
 import AnalyzePanel from "./components/AnalyzePanel";
 import AuditLog from "./components/AuditLog";
 import BenchmarkPanel from "./components/BenchmarkPanel";
+import PipelinePanel from "./components/PipelinePanel";
 
 const TABS = [
   ["analyze", "Inspect"],
+  ["pipeline", "Pipeline"],
   ["audit", "Audit log"],
   ["benchmark", "Measured performance"],
 ];
@@ -118,6 +120,7 @@ export default function App() {
 
       <main className="main">
         {tab === "analyze" ? <AnalyzePanel onAnalyzed={() => setRefreshToken((value) => value + 1)} /> : null}
+        {tab === "pipeline" ? <PipelinePanel /> : null}
         {tab === "audit" ? <AuditLog refreshToken={refreshToken} /> : null}
         {tab === "benchmark" ? <BenchmarkPanel /> : null}
       </main>
