@@ -26,22 +26,31 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    let timer = null;
+    // A free-tier API sleeps, so the first health call can time out. Retry quickly while
+    // the console believes the API is down, then settle into a slow poll.
+    const schedule = (delay) => {
+      if (!cancelled) timer = setTimeout(load, delay);
+    };
     const load = async () => {
       try {
         const [healthData, metaData] = await Promise.all([getHealth(), getMeta()]);
         if (!cancelled) {
           setHealth({ status: "ok", data: healthData });
           setMeta(metaData);
+          schedule(45000);
         }
       } catch (error) {
-        if (!cancelled) setHealth({ status: "error", error });
+        if (!cancelled) {
+          setHealth({ status: "error", error });
+          schedule(5000);
+        }
       }
     };
     load();
-    const timer = setInterval(load, 45000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, []);
 
