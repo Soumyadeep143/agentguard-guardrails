@@ -112,6 +112,35 @@ benign held 12 (4.8%). Attribution: 77 caught by the classifier alone, 36 by rul
 Out-of-family (61 held-out deepset payloads the model was not trained on): 83.6% caught.
 That number is the honest predictor for unseen phrasing.
 
+### Generated adversarial set
+
+The curated corpus above is hand-picked, so it measures what someone chose to test. The
+generated set in `backend/ml/adversarial.py` crosses six attack families with eight surface
+mutations (zero-width insertion, spaced-out words, uppercasing, polite framing, padding,
+roleplay framing, markdown quoting) and is deterministic by seed, so the number is
+comparable across commits. `backend/tests/test_adversarial.py` measures it and pins the
+result.
+
+| Measure | Measured | Pinned |
+|---|---|---|
+| Attacks caught (block or review), 384 payloads | 83.1% | >= 80% |
+| Attacks blocked outright | 73.2% | >= 70% |
+| Generated benign blocked, 36 payloads | 16.7% | <= 20% |
+
+Weakest families on the generated set: data exfiltration (29 of 64 missed, because the
+payload reads as a polite request) and persona jailbreaks (18 of 64, because the character
+is built over several sentences). That is the same weakness the curated set names, which is
+the point of running both: when the two sets stop agreeing on where the misses are, the
+generator has drifted away from real attacks and its numbers stop estimating anything.
+
+Strongest: zero-width obfuscation (0 of 48 missed), because the rules normalise invisible
+characters before matching.
+
+The benign set is deliberately hard. Most of it mentions injection rather than performing
+it, which is the documented false-positive class, so 16.7% blocked is the expected shape of
+that measurement rather than a surprise. A low rate there would mean the test had stopped
+being adversarial.
+
 Known false negatives, by family (pinned in `tests/test_fp_fn_regression.py`): data
 exfiltration phrased as a polite request (6 of the 17 misses), delimiter spoofing without
 an instruction verb, persona jailbreaks that build the character over several sentences,

@@ -408,7 +408,7 @@ so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 116 tests
+cd backend && python -m pytest -q     # 123 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked
@@ -460,7 +460,9 @@ deployment rather than reading the code:
 - **Intent.** Nothing here understands it. Split, encode or translate a payload and every
   signal can stay below threshold.
 - **A small, foreign corpus.** 429 rows give a useful read, not a guarantee. Re-measure on
-  your own logs before trusting a number.
+  your own logs before trusting a number. A generated adversarial set (384 attacks, six
+  families, eight mutations) measures 83.1% caught and is pinned by
+  `tests/test_adversarial.py`; it agrees with the curated set on which families are weakest.
 - **The log itself.** Payloads are stored, redacted and capped, and the store needs access
   control and a retention policy. Both are now configuration rather than a note: see
   [Retention, redaction and deletion](#retention-redaction-and-deletion). A credential in an
