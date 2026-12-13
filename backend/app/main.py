@@ -18,7 +18,7 @@ from app.security.api_keys import KeyStore, parse_key_spec
 from app.services import requests_log
 from app.detectors.classifier import InjectionClassifier
 from app.detectors.engine import DETECTOR_VERSION
-from app.routes import benchmark, events, guard, pipeline as pipeline_routes
+from app.routes import benchmark, catalog, events, guard, pipeline as pipeline_routes
 from app.services import events as events_service
 from app.services.pipeline import GuardedModel
 
@@ -87,6 +87,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(guard.router, prefix="/api")
+app.include_router(catalog.router, prefix="/api")
 app.include_router(events.router, prefix="/api")
 app.include_router(benchmark.router, prefix="/api")
 app.include_router(pipeline_routes.router, prefix="/api")
@@ -104,8 +105,12 @@ async def root():
             "POST /api/pipeline/run",
             "GET /api/pipeline/runs",
             "GET /api/pipeline/stats",
-            "GET /api/events?limit=50",
+            "GET /api/events?limit=50&q=&decision=&category=&source=&since=&until=&min_score=",
             "GET /api/events/stats",
+            "GET /api/events/export?format=csv|json",
+            "GET /api/rules",
+            "GET /api/policies",
+            "GET /api/metrics",
             "GET /api/benchmark",
             "POST /api/benchmark/run",
             "GET /api/admin/retention",
@@ -137,15 +142,6 @@ async def health():
     }
 
 
-@app.get("/api/auth/whoami")
-async def whoami(request: Request):
-    """Which key this request presented and what it may call."""
-    key = (request.scope.get("state") or {}).get("api_key")
-    if not key:
-        return {"authenticated": False, "auth_mode": app.state.auth_mode}
-    return {"authenticated": True, "label": key["label"], "scopes": key["scopes"]}
-
-
 @app.get("/api/limits")
 async def limits(request: Request):
     """The limits in force, and how much of this client's budget is left."""
@@ -168,6 +164,7 @@ async def limits(request: Request):
         "rejections_total": limiter.rejections,
         "checked_total": limiter.hits,
         "retention": events_service.retention_policy(),
+        "policies": {"default": config.DEFAULT_POLICY, "available": sorted(config.POLICIES)},
         "on_reject": {"status": 429, "headers": ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"]},
     }
 

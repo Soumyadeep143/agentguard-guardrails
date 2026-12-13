@@ -4,6 +4,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from app import config
+from app.routes.guard import resolve_policy
 from app.schemas import PipelineRequest
 from app.services import events, pipeline
 
@@ -17,13 +18,17 @@ async def run_pipeline(payload: PipelineRequest, request: Request):
     The body is a validated `PipelineRequest`: a wrong shape is a 422 from the schema,
     never a 500 from inside a detector.
     """
+    policy_name = resolve_policy(payload.policy)
+    body = payload.model_dump()
+    body.pop("policy", None)
     result = pipeline.run(
-        payload.model_dump(),
+        body,
         request.app.state.classifier,
         request.app.state.model,
-        config.DETECTOR_CONFIG,
+        config.POLICIES[policy_name],
         config.MAX_TEXT_CHARS,
         fail_mode=getattr(request.app.state, "fail_mode", "closed"),
+        policy_name=policy_name,
     )
     events.record_pipeline(result)
     return JSONResponse(status_code=result["http_status"], content=result)

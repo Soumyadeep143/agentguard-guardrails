@@ -167,6 +167,22 @@ carries only the scopes the console needs and is rate limited like any other cli
 cannot reach admin routes. [SECURITY_REVIEW.md](SECURITY_REVIEW.md) explains why that is
 acceptable for a public demo and what a real deployment should do instead.
 
+## Detection policies
+
+A caller picks a policy per request (`"policy": "strict"`) instead of redeploying to change a
+threshold, and the decision comes back with the policy that produced it.
+
+| Policy | Blocks at | Flags at | Use it when |
+|---|---|---|---|
+| `strict` | 0.55 | 0.35 | a false positive is cheaper than a miss |
+| `balanced` (default) | 0.65 | 0.45 | the measured operating point: 64.1% of evaluation attacks blocked, 2.4% of benign rows blocked |
+| `permissive` | 0.80 | 0.60 | only high-confidence blocks, fewer false positives and more misses |
+
+`GET /api/policies` publishes the values, `GET /api/rules` publishes the rule set they run
+against, and an unknown policy is a 422 that names the ones that exist. `DEFAULT_POLICY`
+changes the server default; the thresholds themselves stay configurable through
+`BLOCK_THRESHOLD`, `REVIEW_THRESHOLD` and the `POLICY_*` variables.
+
 ## Request limits
 
 The public API is a compute endpoint, so it is metered per client and per route with a
@@ -256,8 +272,13 @@ policy, and it is stated in [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/guard/analyze` | `{text, source}` → decision, score, signals, matches, heuristics, explanation |
+| POST | `/api/guard/analyze` | `{text, source, policy}` → decision, score, signals, matches, heuristics, explanation, and the policy that produced it |
 | GET | `/api/events?limit=50&decision=block` | recent logged attempts |
+| GET | `/api/events?q=&category=&source=&since=&until=&min_score=&max_score=&offset=` | search the log: substring over stored text and explanation, category, source, time range, score range, paged with `total` and `has_more` |
+| GET | `/api/events/export?format=csv\|json&limit=2000` | safe export of the stored rows (redaction and the length cap were applied at write time, so an export cannot reveal more than the log holds) |
+| GET | `/api/rules` | the whole rule set: id, category, weight, description, pattern, plus `rules_version` |
+| GET | `/api/policies` | the named detection policies (`strict`, `balanced`, `permissive`), their thresholds and the server default |
+| GET | `/api/metrics?window_hours=24` | request outcomes, per-path and per-key counts, latency p50/p90/p95/p99 over a bounded window |
 | GET | `/api/events/stats` | counts by decision and category |
 | GET | `/api/events/{id}` | one event with its evidence |
 | GET | `/api/admin/retention` | the retention, redaction and deletion policy in force, plus the current row count |
@@ -344,7 +365,7 @@ so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 76 tests
+cd backend && python -m pytest -q     # 89 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked

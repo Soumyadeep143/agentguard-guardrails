@@ -342,3 +342,26 @@ def evaluate(text: str) -> List[Dict]:
         )
     matches.sort(key=lambda item: (-item["weight"], item["rule_id"]))
     return matches
+
+
+def catalog() -> List[Dict]:
+    """Every rule with its pattern, so a reviewer can read the whole rule set.
+
+    The pattern is the product's own documented rule text, not user data, and the
+    version hash is computed over the same fields, so a catalog entry can be tied to
+    the `rules_version` reported on a decision.
+    """
+    return [
+        {
+            "id": rule["id"],
+            "category": rule["category"],
+            "weight": rule["weight"],
+            "description": rule["description"],
+            "pattern": rule["regex"].pattern,
+        }
+        for rule in COMPILED
+    ]
+
+
+def categories() -> List[str]:
+    return sorted({rule["category"] for rule in COMPILED})

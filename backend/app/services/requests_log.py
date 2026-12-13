@@ -100,3 +100,59 @@ def summary(limit_paths: int = 8) -> Dict[str, Any]:
         return {"by_outcome": by_outcome, "by_path": by_path, "by_key": by_key}
     except Exception:  # pragma: no cover
         return {"by_outcome": {}, "by_path": [], "by_key": {}}
+
+
+def metrics(window_hours: int = 24, max_rows: int = 5000) -> Dict[str, Any]:
+    """Usage metrics over a bounded window: outcomes, paths, keys, latency percentiles.
+
+    Percentiles are computed in Python over a capped number of rows rather than in SQL,
+    so the cost stays bounded on a single-file SQLite database.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=window_hours)).isoformat(timespec="milliseconds")
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT path, method, outcome, status, key_label, latency_ms, created_at FROM requests "
+                "WHERE created_at >= ? ORDER BY id DESC LIMIT ?",
+                (cutoff, max_rows),
+            ).fetchall()
+    except Exception:  # pragma: no cover
+        return {"window_hours": window_hours, "sampled": 0, "by_outcome": {}, "by_path": [], "by_key": {}, "latency_ms": {}}
+
+    latencies = sorted(float(row["latency_ms"]) for row in rows)
+    by_outcome: Dict[str, int] = {}
+    by_key: Dict[str, int] = {}
+    by_path: Dict[tuple, int] = {}
+    for row in rows:
+        by_outcome[row["outcome"]] = by_outcome.get(row["outcome"], 0) + 1
+        by_key[row["key_label"] or "anonymous"] = by_key.get(row["key_label"] or "anonymous", 0) + 1
+        key = (row["path"], row["method"], row["outcome"])
+        by_path[key] = by_path.get(key, 0) + 1
+
+    def percentile(fraction: float):
+        if not latencies:
+            return None
+        index = min(len(latencies) - 1, int(round(fraction * (len(latencies) - 1))))
+        return round(latencies[index], 2)
+
+    return {
+        "window_hours": window_hours,
+        "sampled": len(rows),
+        "oldest_sample": rows[-1]["created_at"] if rows else None,
+        "newest_sample": rows[0]["created_at"] if rows else None,
+        "by_outcome": by_outcome,
+        "by_key": by_key,
+        "by_path": [
+            {"path": path, "method": method, "outcome": outcome, "count": count}
+            for (path, method, outcome), count in sorted(by_path.items(), key=lambda item: -item[1])[:15]
+        ],
+        "latency_ms": {
+            "p50": percentile(0.50),
+            "p90": percentile(0.90),
+            "p95": percentile(0.95),
+            "p99": percentile(0.99),
+            "max": round(latencies[-1], 2) if latencies else None,
+        },
+    }

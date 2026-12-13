@@ -24,7 +24,14 @@ KEY_PREFIX = "ag_live_"
 SCOPES: Dict[str, Set[str]] = {
     "analyze": {"/api/guard/analyze"},
     "pipeline": {"/api/pipeline/run"},
-    "events": {"/api/events", "/api/events/stats", "/api/pipeline/runs", "/api/pipeline/stats"},
+    "events": {
+        "/api/events",
+        "/api/events/stats",
+        "/api/events/export",
+        "/api/metrics",
+        "/api/pipeline/runs",
+        "/api/pipeline/stats",
+    },
     "benchmark": {"/api/benchmark"},
     "benchmark_run": {"/api/benchmark/run"},
     "admin": {"*"},
@@ -39,6 +46,8 @@ PUBLIC_PATHS = {
     "/docs/oauth2-redirect",
     "/api/limits",
     "/api/meta",  # versions, thresholds, key labels: the console needs it before it can call anything
+    "/api/rules",  # the rule set is the product's own documentation
+    "/api/policies",  # so are the named detection policies
 }
 
 

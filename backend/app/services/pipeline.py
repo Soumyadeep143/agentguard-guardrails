@@ -66,6 +66,7 @@ def run(
     detector_config: Dict[str, Any],
     max_chars: int,
     fail_mode: str = "closed",
+    policy_name: str = "balanced",
 ) -> Dict[str, Any]:
     started = time.perf_counter()
     trace: List[Dict[str, Any]] = []
@@ -108,7 +109,7 @@ def run(
     user_decision = user_scan["entry"]["decision"]
 
     if user_decision in {"block", "review"}:
-        return _stopped(request_id, trace, "guard:user_message", user_decision, model, started, policy)
+        return _stopped(request_id, trace, "guard:user_message", user_decision, model, started, policy, policy_name)
 
     allowed_documents: List[Dict[str, Any]] = []
     blocked_documents: List[Dict[str, Any]] = []
@@ -194,6 +195,7 @@ def run(
         },
         "enforcement": {
             "policy": policy,
+            "detection_policy": policy_name,
             "classifier_available": not classifier_down,
             "blocked_before_model": False,
         },
@@ -210,6 +212,7 @@ def _stopped(
     model: GuardedModel,
     started: float,
     policy: str,
+    policy_name: str = "balanced",
 ) -> Dict[str, Any]:
     """A block is refused outright; a review is held. Neither reaches the model."""
     blocked = decision == "block"
@@ -227,6 +230,7 @@ def _stopped(
         },
         "enforcement": {
             "policy": policy,
+            "detection_policy": policy_name,
             "classifier_available": policy == "standard",
             "blocked_before_model": True,
             "held_before_model": not blocked,

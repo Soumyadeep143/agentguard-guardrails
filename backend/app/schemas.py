@@ -26,6 +26,11 @@ class AnalyzeRequest(BaseModel):
         max_length=64,
         description="Free-form label for where the text came from",
     )
+    policy: Optional[str] = Field(
+        None,
+        max_length=32,
+        description="Named detection policy: strict, balanced or permissive. Defaults to the server default.",
+    )
 
 
 class RetrievedDocument(BaseModel):
@@ -61,6 +66,11 @@ class PipelineRequest(BaseModel):
         max_length=config.MAX_PIPELINE_FIELD_CHARS,
         description="Output of a tool call, inspected before it is trusted",
     )
+    policy: Optional[str] = Field(
+        None,
+        max_length=32,
+        description="Named detection policy applied to every stage",
+    )
 
 
 class AnalyzeResponse(BaseModel):
@@ -80,6 +90,7 @@ class AnalyzeResponse(BaseModel):
     latency_ms: float
     detector_version: str
     rules_version: str
+    policy: str = "balanced"
     enforcement: Dict[str, Any] = Field(default_factory=dict)
     logged: bool
     created_at: str

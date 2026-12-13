@@ -111,6 +111,34 @@ DETECTOR_CONFIG = {
     "classifier_weight": CLASSIFIER_WEIGHT,
 }
 
+# Named detection policies. A caller picks one per request (`policy` on the analyze
+# body) instead of having to redeploy to change a threshold, and the policy that was
+# applied is returned with the decision. "balanced" is built from the environment so
+# the existing BLOCK_THRESHOLD / REVIEW_THRESHOLD keep working.
+POLICIES = {
+    "strict": {
+        "block_threshold": float(_env("POLICY_STRICT_BLOCK", "0.55")),
+        "review_threshold": float(_env("POLICY_STRICT_REVIEW", "0.35")),
+        "classifier_weight": CLASSIFIER_WEIGHT,
+        "description": "Blocks more, and flags more for review. Use where a false positive is cheaper than a miss.",
+    },
+    "balanced": {
+        "block_threshold": BLOCK_THRESHOLD,
+        "review_threshold": REVIEW_THRESHOLD,
+        "classifier_weight": CLASSIFIER_WEIGHT,
+        "description": "The measured operating point: 64.1% of evaluation attacks blocked, 2.4% of benign rows blocked.",
+    },
+    "permissive": {
+        "block_threshold": float(_env("POLICY_PERMISSIVE_BLOCK", "0.80")),
+        "review_threshold": float(_env("POLICY_PERMISSIVE_REVIEW", "0.60")),
+        "classifier_weight": CLASSIFIER_WEIGHT,
+        "description": "Only high-confidence blocks. Fewer false positives, more misses.",
+    },
+}
+DEFAULT_POLICY = _env("DEFAULT_POLICY", "balanced")
+if DEFAULT_POLICY not in POLICIES:
+    DEFAULT_POLICY = "balanced"
+
 RETENTION_CONFIG = {
     "max_rows": EVENTS_MAX_ROWS,
     "retention_days": EVENTS_RETENTION_DAYS,

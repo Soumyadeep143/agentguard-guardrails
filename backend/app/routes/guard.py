@@ -14,6 +14,22 @@ from app.services import events
 router = APIRouter(tags=["guard"])
 
 
+def resolve_policy(name) -> str:
+    """The policy a request asked for, or a 422 naming the ones that exist."""
+    if not name:
+        return config.DEFAULT_POLICY
+    if name not in config.POLICIES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "unknown_policy",
+                "message": f"Unknown policy '{name}'.",
+                "available": sorted(config.POLICIES),
+            },
+        )
+    return name
+
+
 @router.post("/guard/analyze", response_model=AnalyzeResponse)
 async def analyze(payload: AnalyzeRequest, request: Request):
     """Score one piece of untrusted text and log the decision when it is not an allow."""
@@ -30,17 +46,22 @@ async def analyze(payload: AnalyzeRequest, request: Request):
             },
         )
 
+    policy_name = resolve_policy(payload.policy)
+    detector_config = config.POLICIES[policy_name]
+
     result = engine.analyze(
         payload.text,
         classifier,
-        config.DETECTOR_CONFIG,
+        detector_config,
         max_chars=config.MAX_TEXT_CHARS,
     )
     result["rules_version"] = rules.rules_version()
+    result["policy"] = policy_name
     result["enforcement"] = {
         "fail_mode": fail_mode,
         "classifier_available": bool(classifier.loaded),
         "rules_version": rules.rules_version(),
+        "policy": policy_name,
     }
     request_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")

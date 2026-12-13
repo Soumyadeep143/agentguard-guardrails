@@ -1,31 +1,64 @@
-"""Audit log endpoints for the console, and the admin routes that delete evidence.
+"""Audit log endpoints for the console, search, export, and the admin routes that delete.
 
 Reading the log needs the `events` scope. Deleting from it needs `admin`, because
 deletion is the one operation that can destroy the evidence a block is argued with.
 Every deletion is itself counted in the request log, so removing rows leaves a trace.
 """
 
+import csv
+import io
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 
 from app.services import events, requests_log
 
 router = APIRouter(tags=["events"])
 
+EXPORT_COLUMNS = (
+    "id",
+    "created_at",
+    "decision",
+    "score",
+    "source",
+    "categories",
+    "redacted",
+    "original_length",
+    "text_sha256",
+    "explanation",
+    "text",
+)
+
 
 @router.get("/events")
 async def list_events(
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=100000),
     decision: Optional[str] = Query(None, pattern="^(block|review|allow)$"),
+    q: Optional[str] = Query(None, max_length=200, description="Substring over stored text, explanation and categories"),
+    category: Optional[str] = Query(None, max_length=64),
+    source: Optional[str] = Query(None, max_length=64),
+    since: Optional[str] = Query(None, max_length=40, description="ISO-8601 lower bound on created_at"),
+    until: Optional[str] = Query(None, max_length=40, description="ISO-8601 upper bound on created_at"),
+    min_score: Optional[float] = Query(None, ge=0.0, le=1.0),
+    max_score: Optional[float] = Query(None, ge=0.0, le=1.0),
     include_benchmark: bool = Query(False, description="Include rows written by benchmark runs"),
 ):
-    """Most recent logged attempts, newest first. Benchmark traffic is excluded by default."""
-    return {
-        "items": events.list_events(limit=limit, decision=decision, include_benchmark=include_benchmark),
-        "limit": limit,
-        "include_benchmark": include_benchmark,
-    }
+    """Search the audit log. Newest first, with the total match count for paging."""
+    return events.search_events(
+        limit=limit,
+        offset=offset,
+        decision=decision,
+        include_benchmark=include_benchmark,
+        query=q,
+        category=category,
+        source=source,
+        since=since,
+        until=until,
+        min_score=min_score,
+        max_score=max_score,
+    )
 
 
 @router.get("/events/stats")
@@ -33,6 +66,46 @@ async def event_stats(include_benchmark: bool = Query(False)):
     stats = events.stats(include_benchmark=include_benchmark)
     stats["requests"] = requests_log.summary()
     return stats
+
+
+@router.get("/events/export")
+async def export_events(
+    format: str = Query("csv", pattern="^(csv|json)$"),
+    limit: int = Query(2000, ge=1, le=5000),
+    decision: Optional[str] = Query(None, pattern="^(block|review|allow)$"),
+    include_benchmark: bool = Query(False),
+):
+    """Export the audit log.
+
+    The export reads the same stored rows the API serves, so it carries exactly the
+    redaction and the length cap that were applied on the way in: an export cannot
+    reveal a credential the log does not already hold, and cannot recover text that
+    `MAX_STORED_TEXT_CHARS` truncated.
+    """
+    rows = events.export_rows(limit=limit, include_benchmark=include_benchmark)
+    if decision:
+        rows = [row for row in rows if row["decision"] == decision]
+    meta = {
+        "X-AgentGuard-Export-Rows": str(len(rows)),
+        "X-AgentGuard-Export-Note": "Stored rows only: payloads are redacted and length-capped at write time.",
+    }
+    if format == "json":
+        return Response(
+            content=__import__("json").dumps(rows, indent=2),
+            media_type="application/json",
+            headers={**meta, "Content-Disposition": 'attachment; filename="agentguard-events.json"'},
+        )
+
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=EXPORT_COLUMNS, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({**row, "categories": "|".join(row.get("categories") or [])})
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={**meta, "Content-Disposition": 'attachment; filename="agentguard-events.csv"'},
+    )
 
 
 @router.get("/events/{event_id}")

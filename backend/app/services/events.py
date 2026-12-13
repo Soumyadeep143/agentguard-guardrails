@@ -12,7 +12,7 @@ import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app import config
 from app.security.redaction import redact
@@ -263,24 +263,92 @@ def _row_to_dict(row: sqlite3.Row, include_text: bool = True) -> Dict[str, Any]:
 BENCHMARK_SOURCE = "benchmark"
 
 
-def list_events(limit: int = 50, decision: Optional[str] = None, include_benchmark: bool = False) -> List[Dict[str, Any]]:
+def _where(
+    decision: Optional[str] = None,
+    include_benchmark: bool = False,
+    query: Optional[str] = None,
+    category: Optional[str] = None,
+    source: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    min_score: Optional[float] = None,
+    max_score: Optional[float] = None,
+) -> Tuple[str, List[Any]]:
+    """Build the WHERE clause for a search. Every value is a bound parameter."""
+    clauses: List[str] = []
+    params: List[Any] = []
+    if not include_benchmark:
+        clauses.append("source != ?")
+        params.append(BENCHMARK_SOURCE)
+    if decision:
+        clauses.append("decision = ?")
+        params.append(decision)
+    if query:
+        clauses.append("(text LIKE ? OR explanation LIKE ? OR categories LIKE ?)")
+        like = f"%{query}%"
+        params.extend([like, like, like])
+    if category:
+        clauses.append("categories LIKE ?")
+        params.append(f'%"{category}"%')
+    if source:
+        clauses.append("source = ?")
+        params.append(source)
+    if since:
+        clauses.append("created_at >= ?")
+        params.append(since)
+    if until:
+        clauses.append("created_at <= ?")
+        params.append(until)
+    if min_score is not None:
+        clauses.append("score >= ?")
+        params.append(min_score)
+    if max_score is not None:
+        clauses.append("score <= ?")
+        params.append(max_score)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
+def search_events(
+    limit: int = 50,
+    offset: int = 0,
+    decision: Optional[str] = None,
+    include_benchmark: bool = False,
+    query: Optional[str] = None,
+    category: Optional[str] = None,
+    source: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    min_score: Optional[float] = None,
+    max_score: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Filtered, paged search over the audit log. Returns the page and the total match count."""
+    where, params = _where(decision, include_benchmark, query, category, source, since, until, min_score, max_score)
     try:
-        clause = "" if include_benchmark else " AND source != ?"
-        params: List[Any] = [] if include_benchmark else [BENCHMARK_SOURCE]
         with _connect() as conn:
-            if decision:
-                rows = conn.execute(
-                    f"SELECT * FROM events WHERE decision = ?{clause} ORDER BY id DESC LIMIT ?",
-                    [decision, *params, limit],
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    f"SELECT * FROM events WHERE 1 = 1{clause} ORDER BY id DESC LIMIT ?",
-                    [*params, limit],
-                ).fetchall()
-        return [_row_to_dict(row) for row in rows]
+            total = conn.execute(f"SELECT COUNT(*) AS c FROM events{where}", params).fetchone()["c"]
+            rows = conn.execute(
+                f"SELECT * FROM events{where} ORDER BY id DESC LIMIT ? OFFSET ?", [*params, limit, offset]
+            ).fetchall()
+        return {
+            "items": [_row_to_dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(rows) < total,
+        }
     except Exception:  # pragma: no cover
-        return []
+        return {"items": [], "total": 0, "limit": limit, "offset": offset, "has_more": False}
+
+
+def list_events(limit: int = 50, decision: Optional[str] = None, include_benchmark: bool = False) -> List[Dict[str, Any]]:
+    return search_events(limit=limit, decision=decision, include_benchmark=include_benchmark)["items"]
+
+
+def export_rows(limit: int = 2000, include_benchmark: bool = False) -> List[Dict[str, Any]]:
+    """Rows for a safe export: the stored (already redacted) text only, newest first."""
+    page = search_events(limit=limit, include_benchmark=include_benchmark)
+    return page["items"]
 
 
 def get_event(event_id: int) -> Optional[Dict[str, Any]]:

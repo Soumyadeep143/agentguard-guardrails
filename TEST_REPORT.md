@@ -9,7 +9,7 @@ URL is named.
 $ cd backend && python -m pytest -q
 ........................................................................ [ 94%]
 ....                                                                     [100%]
-76 passed, 3 warnings in 4.65s
+89 passed, 3 warnings in 4.98s
 ```
 
 Per file:
@@ -19,6 +19,7 @@ Per file:
 | `tests/test_api.py` | 37 | decisions, heuristics, classifier, validation, audit log, redaction, benchmark, pipeline enforcement, auth, scopes, limits, headers |
 | `tests/test_hardening.py` | 29 | the six defects found by probing the live 1.1.0 deployment |
 | `tests/test_documented_controls.py` | 5 | documentation and code cannot drift apart |
+| `tests/test_p1_surfaces.py` | 13 | rule catalog, named policies, event search, export, metrics |
 | `tests/test_fp_fn_regression.py` | 5 | false negatives and false positives pinned in both directions |
 
 The three warnings are third-party deprecations (FastAPI's OpenTelemetry import, Starlette's
@@ -26,7 +27,7 @@ TestClient wanting `httpx2`, and httpx's `data=`/`content=` hint in one older te
 comes from this code.
 
 Baseline for comparison: before this pass the same suite was **42 tests, 42 passed**. The
-34 added tests are the hardening and documentation-drift suites.
+47 added tests are the hardening suite, the documentation-drift suite and the P1 surfaces.
 
 ### What the existing 37 assert
 
