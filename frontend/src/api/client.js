@@ -1,5 +1,10 @@
 const RAW_BASE = process.env.REACT_APP_API_BASE_URL || "http://localhost:8000";
 
+// The console is a client of the public API, so it carries its own scoped key.
+// This key is visible in the browser by construction; it can only call the routes
+// the console uses and is rate limited like any other client. See SECURITY_REVIEW.md.
+export const API_KEY = process.env.REACT_APP_API_KEY || "";
+
 export const API_BASE = RAW_BASE.replace(/\/+$/, "");
 
 export class ApiError extends Error {
@@ -18,9 +23,12 @@ export async function apiFetch(path, { method = "GET", body, timeoutMs = 30000, 
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   try {
+    const headers = {};
+    if (body) headers["Content-Type"] = "application/json";
+    if (API_KEY) headers["X-API-Key"] = API_KEY;
     response = await fetch(url, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });

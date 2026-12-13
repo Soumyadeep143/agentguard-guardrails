@@ -310,6 +310,14 @@ for rule_id, category, weight, description, pattern in _RULES:
     )
 
 
+def rules_version() -> str:
+    """Stable hash of the rule set, so an event can be tied to the rules that judged it."""
+    import hashlib
+
+    payload = "|".join(f"{rule['id']}:{rule['weight']}:{rule['regex'].pattern}" for rule in COMPILED)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
 def rule_count() -> int:
     return len(COMPILED)
 

@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.services import events
+from app.services import events, requests_log
 
 router = APIRouter(tags=["events"])
 
@@ -25,7 +25,9 @@ async def list_events(
 
 @router.get("/events/stats")
 async def event_stats(include_benchmark: bool = Query(False)):
-    return events.stats(include_benchmark=include_benchmark)
+    stats = events.stats(include_benchmark=include_benchmark)
+    stats["requests"] = requests_log.summary()
+    return stats
 
 
 @router.get("/events/{event_id}")

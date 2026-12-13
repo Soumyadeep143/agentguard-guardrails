@@ -39,6 +39,16 @@ ALLOWED_ORIGINS = [
 ]
 ALLOWED_ORIGIN_REGEX = _env("ALLOWED_ORIGIN_REGEX", r"^https://[a-z0-9-]+\.vercel\.app$")
 
+# Authentication. Keys arrive as `label:scope|scope:sha256hex,...`; only hashes are
+# configured. AUTH_MODE=disabled must be set explicitly: an empty key list with
+# AUTH_MODE=required makes the API refuse analysis rather than run open.
+AUTH_MODE = _env("AUTH_MODE", "required")
+API_KEY_SPEC = _env("AGENTGUARD_API_KEYS", "")
+
+# Fail mode. "closed" refuses to analyse when the classifier is unavailable; "open"
+# allows it on rules and heuristics alone and must be configured deliberately.
+FAIL_MODE = _env("FAIL_MODE", "closed")
+
 # Request limits.
 MAX_BODY_BYTES = int(_env("MAX_BODY_BYTES", "65536"))
 RATE_LIMIT_ENABLED = _env("RATE_LIMIT_ENABLED", "true").lower() in {"1", "true", "yes"}

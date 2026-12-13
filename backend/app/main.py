@@ -11,7 +11,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from app import config
 from app.detectors import rules
+from app.middleware.auth import AuthMiddleware, ContentTypeMiddleware, RequestAuditMiddleware
 from app.middleware.limits import BodyLimitMiddleware, RateLimitMiddleware, RateLimiter
+from app.security.api_keys import KeyStore, parse_key_spec
+from app.services import requests_log
 from app.detectors.classifier import InjectionClassifier
 from app.detectors.engine import DETECTOR_VERSION
 from app.routes import benchmark, events, guard, pipeline as pipeline_routes
@@ -32,6 +35,7 @@ async def lifespan(app: FastAPI):
     app.state.benchmark_at = 0.0
     app.state.model = GuardedModel()
     app.state.events_ready = events_service.init_db()
+    app.state.requests_ready = requests_log.init_db()
     logger.info(
         "startup classifier_loaded=%s rules=%s events_ready=%s",
         app.state.classifier.loaded,
@@ -58,8 +62,17 @@ _origins = config.ALLOWED_ORIGINS or ["*"]
 # and its headers wrap a 429 or 413 as well.
 limiter = RateLimiter(config.RATE_LIMITS, enabled=config.RATE_LIMIT_ENABLED)
 app.state.limiter = limiter
+app.state.key_store = KeyStore(parse_key_spec(config.API_KEY_SPEC))
+app.state.auth_mode = config.AUTH_MODE
+app.state.fail_mode = config.FAIL_MODE
+
+# Added innermost first; the last one added is the outermost, so CORS stays outside
+# everything and its headers wrap a 401, 403, 413, 415 or 429.
+app.add_middleware(ContentTypeMiddleware)
 app.add_middleware(BodyLimitMiddleware, max_bytes=config.MAX_BODY_BYTES)
+app.add_middleware(AuthMiddleware, store=app.state.key_store, mode=config.AUTH_MODE)
 app.add_middleware(RateLimitMiddleware, limiter=limiter)
+app.add_middleware(RequestAuditMiddleware, recorder=requests_log.record)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
@@ -107,12 +120,24 @@ async def health():
         "classifier_loaded": classifier.loaded,
         "classifier_version": classifier.version,
         "rules": rules.rule_count(),
+        "rules_version": rules.rules_version(),
         "detector_version": DETECTOR_VERSION,
+        "auth_mode": app.state.auth_mode,
+        "fail_mode": app.state.fail_mode,
         "events_ready": bool(getattr(app.state, "events_ready", False)),
         "uptime_seconds": round(time.time() - STARTED_AT, 3),
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "errors": [classifier.error] if classifier.error else [],
     }
+
+
+@app.get("/api/auth/whoami")
+async def whoami(request: Request):
+    """Which key this request presented and what it may call."""
+    key = (request.scope.get("state") or {}).get("api_key")
+    if not key:
+        return {"authenticated": False, "auth_mode": app.state.auth_mode}
+    return {"authenticated": True, "label": key["label"], "scopes": key["scopes"]}
 
 
 @app.get("/api/limits")
@@ -126,6 +151,14 @@ async def limits(request: Request):
         "max_body_bytes": config.MAX_BODY_BYTES,
         "max_text_chars": config.MAX_TEXT_CHARS,
         "scope": "per client key (rightmost X-Forwarded-For hop) and per route, in process",
+        "auth": {
+            "mode": app.state.auth_mode,
+            "keys_configured": len(app.state.key_store),
+            "required_on": ["/api/guard/analyze", "/api/pipeline/run", "/api/events", "/api/benchmark"],
+            "public_paths": ["/", "/health", "/docs", "/openapi.json", "/api/limits"],
+            "header": "X-API-Key or Authorization: Bearer",
+        },
+        "fail_mode": app.state.fail_mode,
         "rejections_total": limiter.rejections,
         "checked_total": limiter.hits,
         "on_reject": {"status": 429, "headers": ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"]},
@@ -138,6 +171,10 @@ async def meta():
     return {
         "detector_version": DETECTOR_VERSION,
         "rules": rules.rule_count(),
+        "rules_version": rules.rules_version(),
+        "auth_mode": app.state.auth_mode,
+        "fail_mode": app.state.fail_mode,
+        "keys": app.state.key_store.public_view(),
         "thresholds": {"block": config.BLOCK_THRESHOLD, "review": config.REVIEW_THRESHOLD},
         "classifier_weight": config.CLASSIFIER_WEIGHT,
         "classifier": classifier.meta,

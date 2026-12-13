@@ -76,7 +76,10 @@ export default function App() {
           </div>
           <div>
             <dt>detector</dt>
-            <dd>{meta ? meta.detector_version : "—"}</dd>
+            <dd>
+              {meta ? meta.detector_version : "—"}
+              {meta && meta.rules_version ? <span className="muted"> · rules {meta.rules_version}</span> : null}
+            </dd>
           </div>
           <div>
             <dt>thresholds</dt>

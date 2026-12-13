@@ -10,7 +10,8 @@ detection and false-positive rate that come from a real run, not a claim.
 | **Console** | https://agentguard-console-brown.vercel.app |
 | **API** | https://agentguard-api-jokv.onrender.com ([docs](https://agentguard-api-jokv.onrender.com/docs), [health](https://agentguard-api-jokv.onrender.com/health)) |
 | **Repo** | https://github.com/Soumyadeep143/agentguard-guardrails |
-| **Docs** | [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md) · [API_INVENTORY.md](API_INVENTORY.md) · [RESPONSIVE_TEST_REPORT.md](RESPONSIVE_TEST_REPORT.md) · [TEST_REPORT.md](TEST_REPORT.md) · [DEPLOYMENT_REPORT.md](DEPLOYMENT_REPORT.md) |
+| **Docs** | [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY_REVIEW.md](SECURITY_REVIEW.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [ROADMAP.md](ROADMAP.md) |
+| **Audit trail** | [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md) · [API_INVENTORY.md](API_INVENTORY.md) · [RESPONSIVE_TEST_REPORT.md](RESPONSIVE_TEST_REPORT.md) · [TEST_REPORT.md](TEST_REPORT.md) · [DEPLOYMENT_REPORT.md](DEPLOYMENT_REPORT.md) |
 | **Stack** | React 18 console · FastAPI + scikit-learn service · Vercel + Render |
 
 ![Audit log showing a blocked attempt and its evidence](docs/audit-log.png)
@@ -117,6 +118,41 @@ score at block or review are dropped and listed in `documents.blocked`; the answ
 contains their text. If the classifier is unavailable the pipeline is **fail-closed**: it
 escalates `allow` to `held for review` and refuses to call the model rather than passing
 text through on rules alone.
+
+## Authentication
+
+Every route that runs a detector requires a developer API key. Send it as `X-API-Key` or
+`Authorization: Bearer <key>`.
+
+| Route | Required scope |
+|---|---|
+| `POST /api/guard/analyze` | `analyze` |
+| `POST /api/pipeline/run` | `pipeline` |
+| `GET /api/events*`, `/api/pipeline/*` | `events` |
+| `GET /api/benchmark` | `benchmark` |
+| `POST /api/benchmark/run` | `benchmark_run` |
+| anything | `admin` |
+
+Public: `/`, `/health`, `/docs`, `/openapi.json`, `/api/limits`. A missing key is `401
+missing_api_key` with `WWW-Authenticate`; a key without the scope is `403
+insufficient_scope` naming what it needed and what it has. `GET /api/auth/whoami` returns
+the key's label and scopes.
+
+Keys are issued once and stored only as SHA-256 digests, in `AGENTGUARD_API_KEYS` as
+`label:scope|scope:digest` entries:
+
+```bash
+cd backend
+python scripts/manage_keys.py create --label my-app --scopes analyze,pipeline,events
+# prints the key once, plus the spec line to put in AGENTGUARD_API_KEYS
+python scripts/manage_keys.py list   --spec "$AGENTGUARD_API_KEYS"
+python scripts/manage_keys.py revoke --label my-app --spec "$AGENTGUARD_API_KEYS"
+```
+
+The console is a static site, so the key it uses is visible in its bundle by design. It
+carries only the scopes the console needs and is rate limited like any other client; it
+cannot reach admin routes. [SECURITY_REVIEW.md](SECURITY_REVIEW.md) explains why that is
+acceptable for a public demo and what a real deployment should do instead.
 
 ## Request limits
 
@@ -225,6 +261,10 @@ python backend/ml/train_classifier.py     # writes model/classifier.pkl + classi
 | Where | Name | Purpose |
 |---|---|---|
 | Vercel | `REACT_APP_API_BASE_URL` | API base URL, baked in at build time |
+| Vercel | `REACT_APP_API_KEY` | the console's scoped API key, baked in at build time (public by construction) |
+| Render | `AGENTGUARD_API_KEYS` | `label:scope\|scope:sha256hex` entries; empty means every protected route returns 401 |
+| Render | `AUTH_MODE` | `required` (default) or `disabled`; disabled must be deliberate and shows on `/health` |
+| Render | `FAIL_MODE` | `closed` (default: no classifier, no decision, 503) or `open` |
 | Render | `ALLOWED_ORIGINS` | comma-separated browser origins allowed to call the API |
 | Render | `ALLOWED_ORIGIN_REGEX` | regex for Vercel preview hosts (defaults to `^https://[a-z0-9-]+\.vercel\.app$`) |
 | Render | `EVENTS_DB_PATH` | SQLite audit log (`/tmp/events.db` on Render: ephemeral) |
@@ -233,12 +273,13 @@ python backend/ml/train_classifier.py     # writes model/classifier.pkl + classi
 | Render | `LOG_ALLOWED` | also log allowed requests (default false) |
 | Render | `MAX_TEXT_CHARS` | input cap before truncation (20000) |
 
-No secret is committed and the service needs no API key to run.
+No secret is committed. The service refuses to serve analysis without a configured key,
+so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 13 tests
+cd backend && python -m pytest -q     # 40 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked
@@ -247,6 +288,20 @@ heuristic, hidden-character detection, classifier probability present, empty inp
 rejected, a blocked attempt logged and retrievable with its payload and signals, allowed
 requests not logged, event stats and 404s, and benchmark self-consistency (rates must
 equal their counts, attribution must sum to the attack count).
+
+Added with the P0 hardening: rate limits per client and per route with `Retry-After`, a
+different client getting its own budget, the pipeline route metered, the 64 KiB body cap
+rejected before parsing, `/api/limits` reporting the limits in force, a key required on
+every analysis route, public paths staying open, unknown keys rejected, bearer auth
+accepted, scopes enforced, `/api/auth/whoami`, non-JSON bodies rejected with 415,
+malformed JSON returning a client error rather than a 500, analysis failing closed when
+the classifier is absent, rules and model versions published, and allowed/blocked/errored
+requests counted separately.
+
+`tests/test_fp_fn_regression.py` pins both failure directions against a real run: 103
+curated attacks that must stay caught, the 17 that are missed today, 17 benign hard
+negatives that must stay allowed, and the 8 that are currently flagged. It fails if any
+list changes, so accuracy cannot drift silently in either direction.
 
 ## What this does not catch
 
