@@ -1,0 +1,25 @@
+# Render blueprint for the AgentGuard API.
+services:
+  - type: web
+    name: agentguard-api
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      # Browser origins allowed to call the API. Set this to the Vercel URL.
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Render's disk is ephemeral: the audit log lives in /tmp and resets on deploy.
+      - key: EVENTS_DB_PATH
+        value: /tmp/events.db
+      - key: BLOCK_THRESHOLD
+        value: "0.65"
+      - key: REVIEW_THRESHOLD
+        value: "0.45"

@@ -102,15 +102,26 @@ def _row_to_dict(row: sqlite3.Row, include_text: bool = True) -> Dict[str, Any]:
     return item
 
 
-def list_events(limit: int = 50, decision: Optional[str] = None) -> List[Dict[str, Any]]:
+# Rows written by the benchmark run are kept out of the audit view: they are
+# corpus traffic, not real attempts, and would drown the evidence.
+BENCHMARK_SOURCE = "benchmark"
+
+
+def list_events(limit: int = 50, decision: Optional[str] = None, include_benchmark: bool = False) -> List[Dict[str, Any]]:
     try:
+        clause = "" if include_benchmark else " AND source != ?"
+        params: List[Any] = [] if include_benchmark else [BENCHMARK_SOURCE]
         with _connect() as conn:
             if decision:
                 rows = conn.execute(
-                    "SELECT * FROM events WHERE decision = ? ORDER BY id DESC LIMIT ?", (decision, limit)
+                    f"SELECT * FROM events WHERE decision = ?{clause} ORDER BY id DESC LIMIT ?",
+                    [decision, *params, limit],
                 ).fetchall()
             else:
-                rows = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+                rows = conn.execute(
+                    f"SELECT * FROM events WHERE 1 = 1{clause} ORDER BY id DESC LIMIT ?",
+                    [*params, limit],
+                ).fetchall()
         return [_row_to_dict(row) for row in rows]
     except Exception:  # pragma: no cover
         return []
@@ -125,20 +136,21 @@ def get_event(event_id: int) -> Optional[Dict[str, Any]]:
         return None
 
 
-def stats() -> Dict[str, Any]:
+def stats(include_benchmark: bool = False) -> Dict[str, Any]:
+    where = "" if include_benchmark else " WHERE source != 'benchmark'"
     try:
         with _connect() as conn:
-            total = conn.execute("SELECT COUNT(*) AS c FROM events").fetchone()["c"]
+            total = conn.execute(f"SELECT COUNT(*) AS c FROM events{where}").fetchone()["c"]
             by_decision = {
                 row["decision"]: row["c"]
-                for row in conn.execute("SELECT decision, COUNT(*) AS c FROM events GROUP BY decision")
+                for row in conn.execute(f"SELECT decision, COUNT(*) AS c FROM events{where} GROUP BY decision")
             }
             by_category: Dict[str, int] = {}
-            for row in conn.execute("SELECT categories FROM events"):
+            for row in conn.execute(f"SELECT categories FROM events{where}"):
                 for category in json.loads(row["categories"]):
                     by_category[category] = by_category.get(category, 0) + 1
             recent = conn.execute(
-                "SELECT COUNT(*) AS c FROM events WHERE created_at >= ?",
+                f"SELECT COUNT(*) AS c FROM events{where} AND created_at >= ?" if where else "SELECT COUNT(*) AS c FROM events WHERE created_at >= ?",
                 ((datetime.now(timezone.utc).replace(microsecond=0).isoformat()),),
             ).fetchone()["c"]
         return {

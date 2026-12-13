@@ -13,14 +13,19 @@ router = APIRouter(tags=["events"])
 async def list_events(
     limit: int = Query(50, ge=1, le=200),
     decision: Optional[str] = Query(None, pattern="^(block|review|allow)$"),
+    include_benchmark: bool = Query(False, description="Include rows written by benchmark runs"),
 ):
-    """Most recent logged attempts, newest first."""
-    return {"items": events.list_events(limit=limit, decision=decision), "limit": limit}
+    """Most recent logged attempts, newest first. Benchmark traffic is excluded by default."""
+    return {
+        "items": events.list_events(limit=limit, decision=decision, include_benchmark=include_benchmark),
+        "limit": limit,
+        "include_benchmark": include_benchmark,
+    }
 
 
 @router.get("/events/stats")
-async def event_stats():
-    return events.stats()
+async def event_stats(include_benchmark: bool = Query(False)):
+    return events.stats(include_benchmark=include_benchmark)
 
 
 @router.get("/events/{event_id}")
