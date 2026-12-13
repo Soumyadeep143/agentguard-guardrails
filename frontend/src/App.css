@@ -348,10 +348,15 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .table-wrap table { min-width: 480px; }
 
+/* Touch targets: 44px everywhere. The chips were 24px tall, the buttons 31px and the
+   tabs 43px, which is below the size a thumb can reliably hit and below what an
+   accessibility audit counts as a target. */
+.chip, .btn, .tabs__item, .tabs__link { min-height: 44px; }
+.chip, .btn, .tabs__link { display: inline-flex; align-items: center; }
+.chip { padding: 10px 12px; }
+.tabs__item { display: inline-flex; align-items: center; }
+
 @media (max-width: 720px) {
-  /* Touch targets: a thumb needs 44px, and the chips and buttons were 24 and 31. */
-  .chip, .btn, .tabs__item { min-height: 44px; }
-  .chip { padding: 10px 12px; display: inline-flex; align-items: center; }
   .footer__right { display: none; }
   .event__head { grid-template-columns: 96px 40px minmax(0, 1fr) 18px; }
   .event__time, .event__cats { display: none; }
