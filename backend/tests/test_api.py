@@ -512,3 +512,19 @@ def test_malformed_body_is_a_client_error(client):
     )
     assert response.status_code in (400, 422)
     assert response.status_code < 500
+
+
+def test_security_headers_on_success_and_on_refusal(client):
+    for response in (
+        client.get("/health"),
+        client.post("/api/guard/analyze", json={"text": "Summarise the invoice."}),
+    ):
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+        assert "permissions-policy" in response.headers
+    with raw_client() as anonymous:
+        refused = anonymous.post("/api/guard/analyze", json={"text": "hello"})
+        assert refused.status_code == 401
+        assert refused.headers["x-content-type-options"] == "nosniff"
+        assert refused.headers["x-frame-options"] == "DENY"

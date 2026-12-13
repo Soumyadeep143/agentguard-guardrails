@@ -12,6 +12,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from app import config
 from app.detectors import rules
 from app.middleware.auth import AuthMiddleware, ContentTypeMiddleware, RequestAuditMiddleware
+from app.middleware.headers import SecurityHeadersMiddleware
 from app.middleware.limits import BodyLimitMiddleware, RateLimitMiddleware, RateLimiter
 from app.security.api_keys import KeyStore, parse_key_spec
 from app.services import requests_log
@@ -82,6 +83,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+# Outermost, so a 401, 403, 413, 415, 429 or 500 carries the same headers as a 200.
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(guard.router, prefix="/api")
 app.include_router(events.router, prefix="/api")
