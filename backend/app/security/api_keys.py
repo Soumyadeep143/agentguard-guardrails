@@ -30,7 +30,16 @@ SCOPES: Dict[str, Set[str]] = {
     "admin": {"*"},
 }
 
-PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json", "/api/limits", "/docs/oauth2-redirect"}
+PUBLIC_PATHS = {
+    "/",
+    "/health",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    "/docs/oauth2-redirect",
+    "/api/limits",
+    "/api/meta",  # versions, thresholds, key labels: the console needs it before it can call anything
+}
 
 
 @dataclass

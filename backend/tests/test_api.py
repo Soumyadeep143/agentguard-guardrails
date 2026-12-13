@@ -408,6 +408,7 @@ def test_public_paths_stay_open():
     with raw_client() as anonymous:
         assert anonymous.get("/health").status_code == 200
         assert anonymous.get("/api/limits").status_code == 200
+        assert anonymous.get("/api/meta").status_code == 200
         assert anonymous.get("/").status_code == 200
 
 
