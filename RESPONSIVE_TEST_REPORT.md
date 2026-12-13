@@ -77,3 +77,48 @@ clean: 48
 - The harness measures the production build served locally, and the deployed site is the
   same build; the deployment check in `DEPLOYMENT_REPORT.md` re-verifies the live URL
   separately.
+
+
+## Re-run on the 1.2.0 console build (2026-12-14)
+
+The harness was re-run against the current build rather than carried forward from the
+previous pass. `npm run build` output served at `http://localhost:3000` (the origin the API's
+CORS list allows), live API behind it, Chrome 141 headless at 1x.
+
+```
+$ BASE_URL=http://localhost:3000 node scripts/responsive.js
+checked 48 viewport/tab combinations
+clean: 48
+```
+
+Two changes were needed to make the run honest rather than green:
+
+1. The harness crashed with `Attempted to use detached Frame` on the first viewport, because
+   it measured while the app was still settling. It now re-navigates and retries up to three
+   times, and records `measureError` rather than throwing, so a failed measurement is a
+   visible failure instead of a crashed run.
+2. The first two runs served the build from `127.0.0.1:3111`, which is not in the API's
+   allowed origins, so every tab rendered its offline state and the benchmark tables were
+   never exercised. Serving on `localhost:3000` is what makes the 48/48 mean anything: the
+   benchmark tab then renders 429 rows of measured data, which is the content that used to
+   overflow.
+
+Evidence: `/downloads/ag-vp-live/` (screenshots at 320, 390, 768, 1440 plus `results.json`).
+
+### One real defect the harness did not catch, found by looking at a screenshot
+
+At 320x568 the benchmark tab was captured **while it was still loading** ("Running the
+evaluation corpus"), so its tables were never measured at that width in the 48/48 run. A
+targeted re-check with the data loaded reports `document.scrollWidth` 330 against a 320
+viewport: a 10px horizontal overflow, with the offenders in the limitations / examples block
+(`H3`, `.examples`, `.examples li`, `.muted` all reaching right=330). It is not the tables:
+`.table` carries `min-width: 480px` inside `.table-wrap`, which scrolls horizontally, and
+that is the intended pattern.
+
+So the correct reading of the 48/48 is: every tab is clean at every viewport in the state
+the harness happened to capture, and the 320px benchmark tab with data loaded is **not**
+verified clean. That needs a pass of its own: load the tab, wait for the table, then measure.
+
+What is confirmed by eye at 1440x900 with live data: 85.1% blocked or held, 64.1% blocked,
+2.4% false positives, 4.8% held, p95 87.265 ms, detector agentguard-1.2.0, rules
+023bd8005c52, "API online", and the tables render without page-level overflow.

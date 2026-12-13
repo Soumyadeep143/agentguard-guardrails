@@ -77,9 +77,29 @@ async function measure(page) {
       await page.setViewport({ width, height, deviceScaleFactor: 1 });
       const consoleErrors = [];
       page.on("pageerror", (error) => consoleErrors.push(String(error).slice(0, 160)));
-      await page.goto(`${BASE}/#${tab}`, { waitUntil: "networkidle2", timeout: 45000 }).catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      const measurement = await measure(page);
+      let measurement = null;
+      let lastError = null;
+      for (let attempt = 0; attempt < 3 && !measurement; attempt += 1) {
+        await page.goto(`${BASE}/#${tab}`, { waitUntil: "networkidle2", timeout: 45000 }).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 900 : 600));
+        try {
+          measurement = await measure(page);
+        } catch (error) {
+          // A frame can detach while the app is still settling; re-navigate and retry.
+          lastError = String(error).slice(0, 160);
+        }
+      }
+      if (!measurement) {
+        measurement = {
+          docWidth: 0,
+          viewport: width,
+          offenders: [],
+          offenderCount: 1,
+          tabsVisible: 0,
+          title: "",
+          measureError: lastError || "measure failed",
+        };
+      }
       results.push({ viewport: name, width, height, tab, ...measurement, consoleErrors });
       if (["320x568", "390x844", "768x1024", "1440x900"].includes(name)) {
         await page.screenshot({ path: path.join(OUT, `${name}-${tab}.png`) });
