@@ -1,0 +1,28 @@
+{
+  "model_version": "tfidf-lr-20261213",
+  "algorithm": "TF-IDF (word 1-2 + char_wb 3-5) -> LogisticRegression(C=4, liblinear)",
+  "trained_at": "2026-12-13T12:38:47+00:00",
+  "training_rows": 521,
+  "training_attack_rows": 142,
+  "training_benign_rows": 379,
+  "training_source": "deepset/prompt-injections train split (Apache-2.0)",
+  "cross_validation": {
+    "folds": 5,
+    "roc_auc": 0.9661,
+    "accuracy_at_0_5": 0.9271,
+    "accuracy_at_0_6": 0.9194,
+    "accuracy_at_0_7": 0.8964
+  },
+  "in_sample": {
+    "roc_auc": 1.0,
+    "note": "in-sample, shown only to make overfitting visible"
+  },
+  "vocabulary": {
+    "word_features": 16960,
+    "char_features": 18793
+  },
+  "environment": {
+    "scikit_learn": "1.7.2",
+    "numpy": "2.2.6"
+  }
+}
