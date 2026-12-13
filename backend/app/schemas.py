@@ -26,6 +26,8 @@ class AnalyzeResponse(BaseModel):
     truncated: bool
     latency_ms: float
     detector_version: str
+    rules_version: str
+    enforcement: Dict[str, Any] = Field(default_factory=dict)
     logged: bool
     created_at: str
     redactions: List[Dict[str, Any]] = Field(default_factory=list)

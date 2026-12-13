@@ -36,6 +36,7 @@ async def analyze(payload: AnalyzeRequest, request: Request):
         config.DETECTOR_CONFIG,
         max_chars=config.MAX_TEXT_CHARS,
     )
+    result["rules_version"] = rules.rules_version()
     result["enforcement"] = {
         "fail_mode": fail_mode,
         "classifier_available": bool(classifier.loaded),
