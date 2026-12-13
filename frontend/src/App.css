@@ -349,6 +349,9 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .table-wrap table { min-width: 480px; }
 
 @media (max-width: 720px) {
+  /* Touch targets: a thumb needs 44px, and the chips and buttons were 24 and 31. */
+  .chip, .btn, .tabs__item { min-height: 44px; }
+  .chip { padding: 10px 12px; display: inline-flex; align-items: center; }
   .footer__right { display: none; }
   .event__head { grid-template-columns: 96px 40px minmax(0, 1fr) 18px; }
   .event__time, .event__cats { display: none; }
