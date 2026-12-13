@@ -10,6 +10,36 @@
 | Health | https://agentguard-api-jokv.onrender.com/health | Render health check path |
 | Repository | https://github.com/Soumyadeep143/agentguard-guardrails | GitHub, branch `main` |
 
+## Console deployment state (2026-12-14, 02:10 IST)
+
+The console stopped auto-deploying after `d1d8dd1`. Thirteen pushes produced no Vercel
+deployment record of any kind, while Render redeployed from the same pushes every time.
+
+At 2026-12-13T19:45:50Z a deployment finally appeared for `8650e48`, the first push after the
+Vercel GitHub App connection was restored. The next push, `2373069` (the 320px overflow fix),
+produced **no deployment record at all**: not queued, not building, not errored.
+
+| Commit | Pushed (IST) | Vercel deployment | Live console |
+|---|---|---|---|
+| `d1d8dd1` | 13 Dec, earlier | 2026-12-13T14:48:04Z, READY | was live until 19:45Z |
+| `8650e48` | 14 Dec 01:15 | 2026-12-13T19:45:50Z, READY | **live now**, bundle `main.20e9b73d.js` |
+| `2373069` | 14 Dec 01:18 | none | not shipped |
+
+Verified against the live console after `8650e48` went out, at 1440x900 and 320x568 with the
+benchmark tables loaded: API online, detector `agentguard-1.2.0`, 85.1% blocked or held, 64.1%
+blocked, 2.4% false positives, and the corrected limitation text present ("Retention is 5,000
+rows") with the old "stores payloads in plain text" sentence gone.
+
+The 320px overflow is **still present in production** (document scrollWidth 330 against a 320
+viewport), which is the expected result: `8650e48` predates the CSS fix. The same page built
+from `2373069` measures 320 on 320 locally. That pairing is the evidence that the fix is
+correct and simply has not shipped.
+
+What this means: the console is one commit behind `main`, and that commit is a responsive fix.
+A redeploy of `main` closes it. The pattern to watch is that the first push after a
+restoration deployed and the second did not, which is not the behaviour of a healthy
+push-triggered pipeline.
+
 ## How deploys happen
 
 Both services are Git-linked to `main`. Pushing is the only deploy mechanism used; no
