@@ -92,6 +92,7 @@ class AnalyzeResponse(BaseModel):
     rules_version: str
     policy: str = "balanced"
     policy_source: str = "default"
+    policy_version: str = ""
     enforcement: Dict[str, Any] = Field(default_factory=dict)
     logged: bool
     created_at: str

@@ -9,7 +9,7 @@ URL is named.
 $ cd backend && python -m pytest -q
 ........................................................................ [ 94%]
 ....                                                                     [100%]
-123 passed, 3 warnings in 5.72s
+128 passed, 3 warnings in 5.69s
 ```
 
 Per file:
@@ -19,7 +19,7 @@ Per file:
 | `tests/test_api.py` | 37 | decisions, heuristics, classifier, validation, audit log, redaction, benchmark, pipeline enforcement, auth, scopes, limits, headers |
 | `tests/test_hardening.py` | 29 | the six defects found by probing the live 1.1.0 deployment |
 | `tests/test_documented_controls.py` | 5 | documentation and code cannot drift apart |
-| `tests/test_p1_surfaces.py` | 22 | rule catalog, named and per-application policies, the policy testing interface, event search, export, metrics |
+| `tests/test_p1_surfaces.py` | 27 | rule catalog, named and per-application policies, policy versions, the policy testing and comparison interfaces, event search, export, metrics |
 | `tests/test_sdk.py` | 18 | the Python SDK: typed decisions, fail modes, middleware enforcement, the example app |
 | `tests/test_adversarial.py` | 7 | the generated adversarial set: determinism, coverage, and pinned caught/blocked/false-positive ceilings |
 | `tests/test_fp_fn_regression.py` | 5 | false negatives and false positives pinned in both directions |

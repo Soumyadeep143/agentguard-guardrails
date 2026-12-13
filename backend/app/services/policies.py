@@ -57,3 +57,21 @@ def resolve_policy(
     if app and app.get("policy"):
         return str(app["policy"]), "application"
     return default_policy, "default"
+
+
+def policy_version(name: str, policy: Dict[str, object]) -> str:
+    """A stable hash of one policy's thresholds, so a decision can name the policy it used.
+
+    The same idea as rules_version: a threshold change that is not announced in a changelog
+    is still visible in the decision record.
+    """
+    import hashlib
+
+    payload = "|".join(
+        f"{key}={policy.get(key)}" for key in ("block_threshold", "review_threshold", "classifier_weight")
+    )
+    return hashlib.sha256(f"{name}|{payload}".encode("utf-8")).hexdigest()[:12]
+
+
+def versions(available: Dict[str, Dict[str, object]]) -> Dict[str, str]:
+    return {name: policy_version(name, policy) for name, policy in sorted(available.items())}

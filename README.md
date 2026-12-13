@@ -190,6 +190,12 @@ returns `policy_source` (`application_pinned` / `request` / `application` / `def
 caller can see which rule chose the thresholds. A malformed entry fails at startup rather
 than silently leaving that application on the default.
 
+**Policy versions.** Every policy carries a version hash over its thresholds, returned on each
+decision as `policy_version` and published by `GET /api/policies`, so a threshold change that
+is not in a changelog is still visible in the decision record. `POST /api/policies/compare`
+takes two configurations, including ones not yet shipped, and reports the texts whose
+decision flips, so a threshold change can be argued with evidence.
+
 **Policy testing.** `POST /api/policies/test` scores up to 20 texts under one policy and
 compares others, and writes nothing to the audit log: a dry run cannot pollute the
 evidence. `{"texts": [...], "policy": "strict", "compare": ["permissive"]}` returns the
@@ -293,6 +299,7 @@ policy, and it is stated in [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 | GET | `/api/rules` | the whole rule set: id, category, weight, description, pattern, plus `rules_version` |
 | GET | `/api/policies` | the named detection policies (`strict`, `balanced`, `permissive`), their thresholds and the server default |
 | POST | `/api/policies/test` | dry-run these texts under a policy and compare others; nothing is recorded |
+| POST | `/api/policies/compare` | two policy configurations over the same texts, including unshipped thresholds: per-side counts, the texts that flip, and a version hash for each side |
 | GET | `/api/metrics?window_hours=24` | request outcomes, per-path and per-key counts, latency p50/p90/p95/p99 over a bounded window |
 | GET | `/api/events/stats` | counts by decision and category |
 | GET | `/api/events/{id}` | one event with its evidence |
@@ -408,7 +415,7 @@ so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 123 tests
+cd backend && python -m pytest -q     # 128 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked
@@ -460,9 +467,18 @@ deployment rather than reading the code:
 - **Intent.** Nothing here understands it. Split, encode or translate a payload and every
   signal can stay below threshold.
 - **A small, foreign corpus.** 429 rows give a useful read, not a guarantee. Re-measure on
-  your own logs before trusting a number. A generated adversarial set (384 attacks, six
-  families, eight mutations) measures 83.1% caught and is pinned by
-  `tests/test_adversarial.py`; it agrees with the curated set on which families are weakest.
+  your own logs before trusting a number.
+- **The adversarial number has a narrow scope.** On a generated set of 384 attacks, 83.1%
+  are caught at the default policy. That measures robustness to surface variation (zero
+  width, spacing, framing, quoting) of six known attack families. It is not an estimate of
+  how many real-world attacks this stops: the generator perturbs phrasings and does not
+  invent new attack semantics. Pinned by `tests/test_adversarial.py`.
+- **Benign text that quotes an injection is the real deployment risk.** At the default
+  policy, 2.4% of ordinary benign evaluation text is blocked, but 16.7% of a deliberately
+  hostile benign set (texts that discuss injection rather than perform it) is blocked, and
+  that rate does not fall when the threshold is raised, because those payloads trip a rule,
+  not the classifier. A team whose traffic is security documentation or test fixtures should
+  expect the higher number.
 - **The log itself.** Payloads are stored, redacted and capped, and the store needs access
   control and a retention policy. Both are now configuration rather than a note: see
   [Retention, redaction and deletion](#retention-redaction-and-deletion). A credential in an

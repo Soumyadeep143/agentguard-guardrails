@@ -73,6 +73,7 @@ async def analyze(payload: AnalyzeRequest, request: Request):
     result["rules_version"] = rules.rules_version()
     result["policy"] = policy_name
     result["policy_source"] = policy_source
+    result["policy_version"] = policies.policy_version(policy_name, detector_config)
     result["enforcement"] = {
         "fail_mode": fail_mode,
         "classifier_available": bool(classifier.loaded),

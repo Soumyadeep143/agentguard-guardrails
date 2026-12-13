@@ -22,7 +22,7 @@ KEY_PREFIX = "ag_live_"
 
 # scope -> paths it unlocks. "*" covers everything.
 SCOPES: Dict[str, Set[str]] = {
-    "analyze": {"/api/guard/analyze", "/api/policies/test"},
+    "analyze": {"/api/guard/analyze", "/api/policies/test", "/api/policies/compare"},
     "pipeline": {"/api/pipeline/run"},
     "events": {
         "/api/events",
