@@ -5,12 +5,13 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from app import config
 from app.detectors import rules
+from app.middleware.limits import BodyLimitMiddleware, RateLimitMiddleware, RateLimiter
 from app.detectors.classifier import InjectionClassifier
 from app.detectors.engine import DETECTOR_VERSION
 from app.routes import benchmark, events, guard, pipeline as pipeline_routes
@@ -52,6 +53,13 @@ app = FastAPI(
 )
 
 _origins = config.ALLOWED_ORIGINS or ["*"]
+
+# Order matters: the last middleware added is the outermost, so CORS is added last
+# and its headers wrap a 429 or 413 as well.
+limiter = RateLimiter(config.RATE_LIMITS, enabled=config.RATE_LIMIT_ENABLED)
+app.state.limiter = limiter
+app.add_middleware(BodyLimitMiddleware, max_bytes=config.MAX_BODY_BYTES)
+app.add_middleware(RateLimitMiddleware, limiter=limiter)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
@@ -85,6 +93,7 @@ async def root():
             "GET /api/benchmark",
             "POST /api/benchmark/run",
             "GET /api/meta",
+            "GET /api/limits",
             "GET /health",
         ],
     }
@@ -103,6 +112,23 @@ async def health():
         "uptime_seconds": round(time.time() - STARTED_AT, 3),
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "errors": [classifier.error] if classifier.error else [],
+    }
+
+
+@app.get("/api/limits")
+async def limits(request: Request):
+    """The limits in force, and how much of this client's budget is left."""
+    limiter = request.app.state.limiter
+    return {
+        "rate_limits": {
+            path: {"requests_per_minute": rule[0], "burst": rule[1]} for path, rule in config.RATE_LIMITS.items()
+        },
+        "max_body_bytes": config.MAX_BODY_BYTES,
+        "max_text_chars": config.MAX_TEXT_CHARS,
+        "scope": "per client key (rightmost X-Forwarded-For hop) and per route, in process",
+        "rejections_total": limiter.rejections,
+        "checked_total": limiter.hits,
+        "on_reject": {"status": 429, "headers": ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"]},
     }
 
 

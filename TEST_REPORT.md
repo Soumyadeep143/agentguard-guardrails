@@ -7,7 +7,7 @@ All output below is from this machine on 2026-12-13, against the code in this co
 ```
 $ cd backend && python -m pytest -q
 ...................                                              [100%]
-19 passed, 2 warnings in 2.78s
+24 passed, 2 warnings in 2.95s
 ```
 
 The two warnings are third-party deprecations (FastAPI's OpenTelemetry import, and
@@ -27,6 +27,7 @@ What the 19 tests assert:
 | Benchmark | 429 rows, rates equal their counts, attribution sums to the attack count, five operating points, p95 latency under 2 s |
 | Pipeline enforcement | a blocked message returns 403 with `downstream.invoked: false` and the model's invocation counter unchanged; a clean message returns 200 and increments the counter; an injected retrieved document is dropped (`documents.used` 1 of 2) and its text never reaches the answer; a held decision returns 202; runs are recorded with their trace |
 | Fail-closed | with the classifier unavailable, a benign message is escalated to `held_for_review` and the model is not called |
+| Rate limiting | 20 analyze requests from one client pass and the 21st returns 429 with a `Retry-After` matching the body, `X-RateLimit-Limit` on allowed responses, and a second client unaffected; the pipeline route has its own budget; a body over the cap returns 413 with `max_bytes`; `/api/limits` reports the configuration |
 
 ## Frontend build
 

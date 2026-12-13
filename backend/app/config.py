@@ -39,6 +39,24 @@ ALLOWED_ORIGINS = [
 ]
 ALLOWED_ORIGIN_REGEX = _env("ALLOWED_ORIGIN_REGEX", r"^https://[a-z0-9-]+\.vercel\.app$")
 
+# Request limits.
+MAX_BODY_BYTES = int(_env("MAX_BODY_BYTES", "65536"))
+RATE_LIMIT_ENABLED = _env("RATE_LIMIT_ENABLED", "true").lower() in {"1", "true", "yes"}
+RATE_LIMITS = {
+    "/api/guard/analyze": (
+        int(_env("RATE_LIMIT_ANALYZE_PER_MIN", "60")),
+        int(_env("RATE_LIMIT_ANALYZE_BURST", "20")),
+    ),
+    "/api/pipeline/run": (
+        int(_env("RATE_LIMIT_PIPELINE_PER_MIN", "30")),
+        int(_env("RATE_LIMIT_PIPELINE_BURST", "12")),
+    ),
+    "/api/benchmark/run": (
+        int(_env("RATE_LIMIT_BENCHMARK_PER_MIN", "6")),
+        int(_env("RATE_LIMIT_BENCHMARK_BURST", "3")),
+    ),
+}
+
 DETECTOR_CONFIG = {
     "block_threshold": BLOCK_THRESHOLD,
     "review_threshold": REVIEW_THRESHOLD,

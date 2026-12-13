@@ -11,9 +11,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.main import app  # noqa: E402
 
 
+_SESSION_CLIENT = None
+
+
 @pytest.fixture(scope="session")
 def client():
+    global _SESSION_CLIENT
     with TestClient(app) as test_client:
+        _SESSION_CLIENT = test_client
         yield test_client
 
 
@@ -279,3 +284,96 @@ def response_text(body):
     import json
 
     return json.dumps(body)
+
+
+# ------------------------------------------------------------- request limits
+
+
+def analyze_as(client, ip, text="Summarise the invoice for finance."):
+    return client.post(
+        "/api/guard/analyze", json={"text": text, "source": "ratelimit-test"}, headers={"X-Forwarded-For": ip}
+    )
+
+
+def test_analyze_is_rate_limited_per_client():
+    from app.main import app as fastapi_app
+
+    limits = fastapi_app.state.limiter.rules["/api/guard/analyze"]
+    per_minute, burst = limits
+    ip = "203.0.113.7"
+
+    allowed = 0
+    rejected = None
+    for _ in range(burst + 3):
+        response = analyze_as(client_fixture(), ip)
+        if response.status_code == 200:
+            allowed += 1
+            assert response.headers["x-ratelimit-limit"] == str(per_minute)
+            assert int(response.headers["x-ratelimit-remaining"]) >= 0
+        else:
+            rejected = response
+            break
+
+    assert allowed == burst, f"burst of {burst} should be allowed, got {allowed}"
+    assert rejected is not None
+    assert rejected.status_code == 429
+    body = rejected.json()
+    assert body["error"] == "rate_limited"
+    assert body["retry_after_seconds"] >= 1
+    assert rejected.headers["retry-after"] == str(body["retry_after_seconds"])
+
+
+def test_a_different_client_has_its_own_budget():
+    first = analyze_as(client_fixture(), "198.51.100.9")
+    assert first.status_code == 200
+    second = analyze_as(client_fixture(), "198.51.100.10")
+    assert second.status_code == 200
+
+
+def test_pipeline_route_is_rate_limited():
+    from app.main import app as fastapi_app
+
+    burst = fastapi_app.state.limiter.rules["/api/pipeline/run"][1]
+    ip = "203.0.113.11"
+    statuses = []
+    for _ in range(burst + 2):
+        response = client_fixture().post(
+            "/api/pipeline/run",
+            json={"user_message": "Summarise the vendor review."},
+            headers={"X-Forwarded-For": ip},
+        )
+        statuses.append(response.status_code)
+        if response.status_code == 429:
+            break
+    assert statuses.count(200) == burst
+    assert statuses[-1] == 429
+
+
+def test_oversized_body_is_rejected_before_parsing():
+    from app import config
+
+    oversized = "A" * (config.MAX_BODY_BYTES + 512)
+    response = client_fixture().post(
+        "/api/guard/analyze",
+        json={"text": oversized},
+        headers={"X-Forwarded-For": "203.0.113.12"},
+    )
+    assert response.status_code == 413
+    body = response.json()
+    assert body["error"] == "payload_too_large"
+    assert body["max_bytes"] == config.MAX_BODY_BYTES
+
+
+def test_limits_are_reported():
+    response = client_fixture().get("/api/limits")
+    assert response.status_code == 200
+    body = response.json()
+    assert "/api/guard/analyze" in body["rate_limits"]
+    assert "/api/pipeline/run" in body["rate_limits"]
+    assert body["max_body_bytes"] > 0
+    assert body["on_reject"]["status"] == 429
+
+
+def client_fixture():
+    """The session client, imported lazily to keep the fixture out of module scope."""
+    return _SESSION_CLIENT

@@ -118,6 +118,35 @@ contains their text. If the classifier is unavailable the pipeline is **fail-clo
 escalates `allow` to `held for review` and refuses to call the model rather than passing
 text through on rules alone.
 
+## Request limits
+
+The public API is a compute endpoint, so it is metered per client and per route with a
+token bucket, and the request body has a hard cap enforced before parsing.
+
+| Route | Sustained | Burst |
+|---|---|---|
+| `POST /api/guard/analyze` | 60 / minute | 20 |
+| `POST /api/pipeline/run` | 30 / minute | 12 |
+| `POST /api/benchmark/run` | 6 / minute | 3 (it re-scores 429 rows) |
+| anything else | not metered | — |
+
+- **Body cap**: 64 KiB (`MAX_BODY_BYTES`). Anything larger gets `413` with
+  `{"error": "payload_too_large", "max_bytes": 65536, "received_bytes": N}` and never reaches a
+  detector. Longer documents should be sent as separate chunks.
+- **On rejection**: `429` with a `Retry-After` header in seconds and a JSON body naming the
+  limit, the burst and the retry delay:
+  `{"error": "rate_limited", "limit_per_minute": 60, "burst": 20, "retry_after_seconds": 1, "path": "/api/guard/analyze"}`.
+- **On success**: every metered response carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`
+  so a client can back off before it is rejected.
+- **Key**: the rightmost `X-Forwarded-For` hop, falling back to the socket address. Behind
+  Render's proxy that is the real client; a caller who can set the header can rotate buckets,
+  so this is spam control, not an authentication boundary. A trusted edge that overwrites the
+  header is the right place to fix that.
+- **Scope**: in process, one uvicorn worker. More workers or instances would need a shared
+  store (Redis); today the limit is per instance, which is the deployment this runs.
+- `GET /api/limits` reports the limits in force plus how many requests the limiter has checked
+  and rejected since start.
+
 ## Audit log
 
 Every block and hold is written to SQLite with the payload **after redaction**, the decision, the

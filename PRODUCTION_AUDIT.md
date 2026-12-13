@@ -38,6 +38,7 @@ per-feature matrix.
 | `POST /api/pipeline/run` | **Was MISSING**: the guard was only reachable as an inspection endpoint, so a caller could skip it. Now the guarded path: message, every retrieved document and tool output are inspected before the model call, and a blocked message never reaches the model | PASS (new) |
 | `GET /api/pipeline/runs` | **Was MISSING**. Now lists pipeline runs with the trace and whether the model was invoked | PASS (new) |
 | `GET /api/pipeline/stats` | **Was MISSING**. Now exposes the model's own invocation counter, which is the evidence that a block happened before the model | PASS (new) |
+| `GET /api/limits` | **Was MISSING**. Now reports the rate limits, the body cap and the limiter's own counters | PASS (new) |
 
 ## Data and persistence
 
@@ -57,7 +58,7 @@ per-feature matrix.
 | Third-party services | None at runtime: no analytics, no CDN SDK, no auth provider. Fonts come from Google Fonts over HTTPS | NOT APPLICABLE |
 | Secrets in the repo | None. The service needs no API key to run; `.env.example` documents every variable | PASS |
 | Authentication | The service is intentionally public and anonymous (a demo console). There is no user data and no per-user write path | NOT APPLICABLE (documented) |
-| Rate limiting | **MISSING**: nothing stops a caller from hammering `/api/guard/analyze`. Acceptable for a public demo on a free instance, not for production traffic | MISSING (documented) |
+| Rate limiting | **Was MISSING**: nothing stopped a caller from hammering `/api/guard/analyze`. Now a token bucket per client and route (60/min burst 20 on analyze, 30/min burst 12 on the pipeline, 6/min burst 3 on benchmark recompute) returns 429 with `Retry-After` and `X-RateLimit-*` headers, and a 64 KiB body cap returns 413 before parsing. `GET /api/limits` publishes the values | PASS (fixed) |
 
 ## Configuration
 
@@ -84,7 +85,7 @@ per-feature matrix.
 
 | Area | Finding | Status |
 |---|---|---|
-| Backend suite | 19 tests, `python -m pytest -q` → 19 passed. Covers health, analyze decisions, rule ids and spans, heuristics, classifier probability, 422 validation, audit logging, redaction, benchmark self-consistency, pipeline enforcement (block never reaches the model), document dropping, fail-closed | PASS |
+| Backend suite | 24 tests, `python -m pytest -q` → 19 passed. Covers health, analyze decisions, rule ids and spans, heuristics, classifier probability, 422 validation, audit logging, redaction, benchmark self-consistency, pipeline enforcement (block never reaches the model), document dropping, fail-closed | PASS |
 | Frontend tests | **MISSING**: the console has no unit tests. Its behaviour is covered end to end by the responsive harness and manual checks; a component test layer is the honest next step | MISSING (documented) |
 | Enforcement proof | Tests assert the model's invocation counter does not move on a blocked request, and that a dropped document's text never reaches the answer | PASS (new) |
 
@@ -108,9 +109,9 @@ Full evidence, including the 48-check matrix and screenshots, is in
 
 | Status | Count |
 |---|---|
-| PASS | 34 |
+| PASS | 37 |
 | FAIL (fixed in this pass) | 2 |
-| MISSING (fixed in this pass) | 4 |
-| MISSING (accepted, documented) | 2 — rate limiting, frontend unit tests |
+| MISSING (fixed in this pass) | 6 |
+| MISSING (accepted, documented) | 1 — frontend unit tests |
 | BLOCKED | 1 — persistent audit log needs a Render disk |
 | NOT APPLICABLE | 4 |

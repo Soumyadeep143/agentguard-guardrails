@@ -34,6 +34,11 @@ deploy was triggered by hand after the initial project creation.
 | Render | `BLOCK_THRESHOLD` | `0.65` |
 | Render | `REVIEW_THRESHOLD` | `0.45` |
 | Render | `PYTHON_VERSION` | `3.11.9` |
+| Render | `MAX_BODY_BYTES` | default `65536` |
+| Render | `RATE_LIMIT_ANALYZE_PER_MIN` / `_BURST` | default `60` / `20` |
+| Render | `RATE_LIMIT_PIPELINE_PER_MIN` / `_BURST` | default `30` / `12` |
+| Render | `RATE_LIMIT_BENCHMARK_PER_MIN` / `_BURST` | default `6` / `3` |
+| Render | `RATE_LIMIT_ENABLED` | default `true` |
 
 No secret is configured and none is committed: the service runs without any provider key.
 
@@ -65,7 +70,7 @@ shows the model counter unchanged.
 | Cold start | The free Render instance sleeps after 15 minutes idle; the first request afterwards takes roughly 30-60 s while the service wakes and loads the classifier. The console shows an offline banner with the API URL while that happens. |
 | Audit log durability | SQLite lives at `/tmp/events.db` and is lost on deploy or restart. A Render persistent disk plus `EVENTS_DB_PATH` fixes it; that is a paid feature, so it is documented rather than silently broken. |
 | Instances | One uvicorn worker, 512 MB. The classifier is a 430 kB pickle and the evaluation corpus is 429 rows, so memory is comfortable. |
-| Rate limiting | None. A public demo endpoint can be hammered; put a proxy in front before real traffic. |
+| Rate limiting | Token bucket per client and route, in process: 60/min (burst 20) on analyze, 30/min (burst 12) on the pipeline, 6/min (burst 3) on benchmark recompute, 64 KiB body cap. 429 carries `Retry-After`; 413 carries the byte limit. Because state is in process, more workers or instances would each get their own budget. |
 | Deployment protection | Vercel protects per-deployment URLs with SSO; the project domain above is the public one to share. |
 | Rollback | Vercel keeps the last 10 deployments and Render keeps deploy history; both can be promoted from their dashboards. |
 | DNS / custom domain | None configured. Adding one means a Vercel domain and a CNAME; the CORS origin list would need the new host. |

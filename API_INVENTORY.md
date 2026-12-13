@@ -20,6 +20,9 @@ timeouts are listed per row.
 | Detector and model card | `GET /api/meta` | `app/main.py` | Header facts (rules, detector, thresholds) and footer (training rows, CV ROC AUC) | none | `classifier` card including cross-validation metrics | Hidden until loaded ("—") | 30 s | PASS |
 | Secret redaction in stored payloads | inside `events.record` | `app/security/redaction.py` | Audit rows show `[REDACTED:KIND]`; a `redacted` flag is available in the API | n/a | `redactions: [{kind, count}]` on analyze responses and events | n/a | n/a | PASS |
 
+| Rate limits and body cap | every metered route | `app/middleware/limits.py` (token bucket + body cap) | none: the console surfaces the 429 body in its error state | 429/413 JSON bodies; `Retry-After`, `X-RateLimit-*` headers | n/a | n/a | PASS |
+| Published limits | `GET /api/limits` | `app/main.py` | API-only | none | limits, body cap, limiter counters | n/a | 30 s | PASS |
+
 ## Endpoints with no frontend consumer (API-only)
 
 | Endpoint | Why |
