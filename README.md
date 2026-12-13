@@ -301,6 +301,34 @@ Re-measure against any deployment with the CLI, which scores the corpus over HTT
 python backend/scripts/run_benchmark.py --base-url https://agentguard-api-jokv.onrender.com
 ```
 
+## Python SDK and integration middleware
+
+The SDK is what makes this adoptable rather than inspectable. It lives in `sdk/` and is a
+normal installable package (`pip install ./sdk`, or `pip install "./sdk[middleware]"` for the
+middleware). The client is standard library only; the middleware needs Starlette.
+
+```python
+from agentguard import AgentGuardClient, GuardMiddleware
+
+guard = AgentGuardClient(base_url="https://agentguard-api-jokv.onrender.com",
+                         api_key="ag_live_...", policy="balanced")
+app.add_middleware(GuardMiddleware, client=guard, field="message", paths=["/chat"])
+```
+
+| Behaviour | Detail |
+|---|---|
+| Fail mode | closed by default: an unreachable guard raises in the client and returns 503 in the middleware. `fail_open=True` is the explicit alternative |
+| Blocked | 403 `blocked_by_agentguard` with the score, policy, categories and rule matches; the handler never runs |
+| Held | 202 `held_by_agentguard`, same body |
+| Body handling | read once, replayed to the wrapped app, refused at 413 over `max_body_bytes` without being inspected |
+| Shape checks | 422 for a body that is not a JSON object, a missing guarded field, or a non-string field |
+| Scope | `paths=[...]` limits the middleware to routes that take untrusted text |
+
+`examples/fastapi_llm_app.py` is a runnable chat endpoint with the middleware in front of a
+model call, plus an endpoint that sends retrieved documents through the pipeline API, which
+is the path an indirect injection actually takes. It doubles as the integration
+documentation, and `backend/tests/test_sdk.py` imports it so the example cannot rot.
+
 ## Local development
 
 ```bash
@@ -365,7 +393,7 @@ so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 89 tests
+cd backend && python -m pytest -q     # 107 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked
