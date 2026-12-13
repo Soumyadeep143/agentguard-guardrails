@@ -82,6 +82,13 @@ async function measure(page) {
       for (let attempt = 0; attempt < 3 && !measurement; attempt += 1) {
         await page.goto(`${BASE}/#${tab}`, { waitUntil: "networkidle2", timeout: 45000 }).catch(() => {});
         await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 900 : 600));
+        // Measure the loaded state, not the spinner. The benchmark tab fetches 429 rows and
+        // renders its tables only after that lands; measuring before it does means the
+        // widest content on the page is never exercised.
+        if (tab === "benchmark") {
+          await page.waitForSelector("table", { timeout: 45000 }).catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
         try {
           measurement = await measure(page);
         } catch (error) {

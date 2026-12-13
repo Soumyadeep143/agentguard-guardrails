@@ -287,7 +287,10 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .card__detail { font-size: 11px; color: var(--muted); }
 
 .benchmark__section h3 { margin: 0 0 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
-.benchmark__two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+/* minmax(min(320px, 100%), 1fr) lets the track shrink below its 320px ideal when the
+   container is narrower, which is what a 320px phone gives it. Without the min() the
+   column stays 320px wide inside a 300px content box and overflows the page by 20px. */
+.benchmark__two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 20px; }
 
 .attribution { display: flex; flex-direction: column; gap: 5px; max-width: 620px; }
 .attribution__row { display: grid; grid-template-columns: 170px minmax(0, 1fr) 40px; gap: 10px; align-items: center; font-size: 12px; }

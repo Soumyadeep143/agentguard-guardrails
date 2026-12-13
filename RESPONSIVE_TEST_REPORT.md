@@ -122,3 +122,40 @@ verified clean. That needs a pass of its own: load the tab, wait for the table, 
 What is confirmed by eye at 1440x900 with live data: 85.1% blocked or held, 64.1% blocked,
 2.4% false positives, 4.8% held, p95 87.265 ms, detector agentguard-1.2.0, rules
 023bd8005c52, "API online", and the tables render without page-level overflow.
+
+
+## The 320px overflow: cause and fix (2026-12-14)
+
+Cause, measured rather than guessed: `.benchmark__two` was
+`grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))`. Inside `main`'s content box at
+a 320px viewport (320 minus 2x10px padding = 300px), an `auto-fit` track with a 320px minimum
+cannot shrink, so the track stayed 320px wide starting at x=10 and the page's scrollWidth
+became 330. The offenders were the limitations and examples block, which lives inside that
+grid; the tables were innocent, because `.table` carries `min-width: 480px` inside a
+horizontally scrolling `.table-wrap`.
+
+Fix: `minmax(min(320px, 100%), 1fr)`, the standard idiom that lets a track shrink below its
+ideal minimum when the container is narrower. Desktop keeps two columns; a 320px phone gets
+one full-width column.
+
+Harness fix, so this class of gap cannot recur: for the benchmark tab it now waits for the
+table to render before measuring. The previous run measured that tab while it was still
+fetching 429 rows, which is how a 10px overflow survived a "48/48 clean" result.
+
+Re-run after both changes, current build, live API:
+
+```
+$ BASE_URL=http://localhost:3000 node scripts/responsive.js
+checked 48 viewport/tab combinations
+clean: 48
+```
+
+Every row reports `docWidth` exactly equal to the viewport width (320 to 320, 1920 to 1920),
+`offenderCount` 0, no console errors. The 320x568 benchmark tab was inspected as an image:
+loaded content (85.1% blocked or held, 64.1% blocked, 2.4% false positives), cards stacked in
+one column, "API online", no horizontal scroll.
+
+Evidence: `/downloads/ag-vp-fixed/` (16 screenshots plus `results.json`).
+
+Still open: the deployed console is the 1.1.0 bundle, so this fix is in `main` and not in
+production until the Vercel GitHub App is re-authorised.
