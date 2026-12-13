@@ -15,6 +15,7 @@ from app.middleware.auth import AuthMiddleware, ContentTypeMiddleware, RequestAu
 from app.middleware.headers import SecurityHeadersMiddleware
 from app.middleware.limits import BodyLimitMiddleware, RateLimitMiddleware, RateLimiter
 from app.security.api_keys import KeyStore, parse_key_spec
+from app.services import policies as policies_service
 from app.services import requests_log
 from app.detectors.classifier import InjectionClassifier
 from app.detectors.engine import DETECTOR_VERSION
@@ -64,6 +65,7 @@ _origins = config.ALLOWED_ORIGINS or ["*"]
 limiter = RateLimiter(config.RATE_LIMITS, enabled=config.RATE_LIMIT_ENABLED)
 app.state.limiter = limiter
 app.state.key_store = KeyStore(parse_key_spec(config.API_KEY_SPEC))
+config.APP_POLICIES = policies_service.parse_app_policies(config.APP_POLICY_SPEC)
 app.state.auth_mode = config.AUTH_MODE
 app.state.fail_mode = config.FAIL_MODE
 
@@ -164,7 +166,11 @@ async def limits(request: Request):
         "rejections_total": limiter.rejections,
         "checked_total": limiter.hits,
         "retention": events_service.retention_policy(),
-        "policies": {"default": config.DEFAULT_POLICY, "available": sorted(config.POLICIES)},
+        "policies": {
+            "default": config.DEFAULT_POLICY,
+            "available": sorted(config.POLICIES),
+            "per_application": config.APP_POLICIES,
+        },
         "on_reject": {"status": 429, "headers": ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"]},
     }
 

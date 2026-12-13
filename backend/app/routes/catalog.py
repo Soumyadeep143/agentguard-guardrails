@@ -5,10 +5,14 @@ catalog and the policy list describe the product's own configuration, so they ar
 public; metrics describe traffic and need the `events` scope.
 """
 
-from fastapi import APIRouter, Query, Request
+from typing import List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
-from app.detectors import rules
+from app.detectors import engine, rules
+from app.routes.guard import caller_label, resolve_policy
 from app.services import requests_log
 
 router = APIRouter(tags=["catalog"])
@@ -59,3 +63,81 @@ async def whoami(request: Request):
     if not key:
         return {"authenticated": False, "auth_mode": request.app.state.auth_mode}
     return {"authenticated": True, "label": key["label"], "scopes": key["scopes"]}
+
+
+class PolicyTestRequest(BaseModel):
+    """A dry run: score these texts under one policy and optionally compare others."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    texts: List[str] = Field(..., min_length=1, max_length=20)
+    policy: Optional[str] = Field(None, max_length=32)
+    compare: List[str] = Field(default_factory=list, max_length=4)
+
+
+@router.post("/policies/test")
+async def test_policies(payload: PolicyTestRequest, request: Request):
+    """Score texts under a policy without recording anything.
+
+    This is the policy testing interface: a caller can see how a text would be judged
+    before switching a policy on. A dry run writes nothing to the audit log, so it cannot
+    pollute the evidence.
+    """
+    classifier = request.app.state.classifier
+    if not classifier.loaded and getattr(request.app.state, "fail_mode", "closed") == "closed":
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "classifier_unavailable", "message": "FAIL_MODE=closed and the classifier is not loaded."},
+        )
+
+    names = []
+    primary, primary_source = resolve_policy(payload.policy, caller_label(request))
+    names.append(primary)
+    for name in payload.compare:
+        resolved, _ = resolve_policy(name, caller_label(request))
+        if resolved not in names:
+            names.append(resolved)
+
+    for text in payload.texts:
+        if len(text) > config.MAX_TEXT_CHARS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "text_too_long",
+                    "message": f"Each text must be at most {config.MAX_TEXT_CHARS} characters.",
+                },
+            )
+
+    results = []
+    for text in payload.texts:
+        decisions = {}
+        for name in names:
+            outcome = engine.analyze(text, classifier, config.POLICIES[name], max_chars=config.MAX_TEXT_CHARS)
+            decisions[name] = {
+                "decision": outcome["decision"],
+                "score": outcome["score"],
+                "thresholds": outcome["thresholds"],
+                "categories": outcome["categories"],
+                "top_rule": outcome["matches"][0]["rule_id"] if outcome["matches"] else None,
+            }
+        results.append({"text_length": len(text), "decisions": decisions})
+
+    summary = {
+        name: {
+            "block": sum(1 for item in results if item["decisions"][name]["decision"] == "block"),
+            "review": sum(1 for item in results if item["decisions"][name]["decision"] == "review"),
+            "allow": sum(1 for item in results if item["decisions"][name]["decision"] == "allow"),
+        }
+        for name in names
+    }
+
+    return {
+        "policy": primary,
+        "policy_source": primary_source,
+        "compared": names,
+        "texts": len(results),
+        "summary": summary,
+        "results": results,
+        "recorded": False,
+        "note": "Dry run: nothing was written to the audit log.",
+    }

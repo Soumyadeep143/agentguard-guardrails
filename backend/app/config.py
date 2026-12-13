@@ -136,6 +136,11 @@ POLICIES = {
     },
 }
 DEFAULT_POLICY = _env("DEFAULT_POLICY", "balanced")
+# Per-application policies: `label:policy` sets an application default, `label:policy!`
+# pins it so a request from that application cannot loosen its own guard.
+APP_POLICY_SPEC = _env("AGENTGUARD_APP_POLICIES", "")
+# Filled at startup from APP_POLICY_SPEC; declared here so a lookup never has to guess.
+APP_POLICIES: dict = {}
 if DEFAULT_POLICY not in POLICIES:
     DEFAULT_POLICY = "balanced"
 

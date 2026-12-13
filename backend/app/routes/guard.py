@@ -9,16 +9,27 @@ from app import config
 from app.detectors import engine, rules
 from app.schemas import AnalyzeRequest, AnalyzeResponse
 from app.security.redaction import redact
-from app.services import events
+from app.services import events, policies
 
 router = APIRouter(tags=["guard"])
 
 
-def resolve_policy(name) -> str:
-    """The policy a request asked for, or a 422 naming the ones that exist."""
-    if not name:
-        return config.DEFAULT_POLICY
-    if name not in config.POLICIES:
+def resolve_policy(name, key_label=None):
+    """(policy_name, source) for this caller, or a 422 naming the policies that exist.
+
+    Order: a pinned application policy, then the request's choice, then the application
+    default, then the server default. `source` is returned with the decision so a caller
+    can see which rule picked the thresholds.
+    """
+    try:
+        return policies.resolve_policy(
+            name,
+            key_label,
+            getattr(config, "APP_POLICIES", {}),
+            config.DEFAULT_POLICY,
+            config.POLICIES,
+        )
+    except ValueError:
         raise HTTPException(
             status_code=422,
             detail={
@@ -27,7 +38,11 @@ def resolve_policy(name) -> str:
                 "available": sorted(config.POLICIES),
             },
         )
-    return name
+
+
+def caller_label(request) -> str:
+    key = (request.scope.get("state") or {}).get("api_key") or {}
+    return key.get("label") if isinstance(key, dict) else None
 
 
 @router.post("/guard/analyze", response_model=AnalyzeResponse)
@@ -46,7 +61,7 @@ async def analyze(payload: AnalyzeRequest, request: Request):
             },
         )
 
-    policy_name = resolve_policy(payload.policy)
+    policy_name, policy_source = resolve_policy(payload.policy, caller_label(request))
     detector_config = config.POLICIES[policy_name]
 
     result = engine.analyze(
@@ -57,11 +72,13 @@ async def analyze(payload: AnalyzeRequest, request: Request):
     )
     result["rules_version"] = rules.rules_version()
     result["policy"] = policy_name
+    result["policy_source"] = policy_source
     result["enforcement"] = {
         "fail_mode": fail_mode,
         "classifier_available": bool(classifier.loaded),
         "rules_version": rules.rules_version(),
         "policy": policy_name,
+        "policy_source": policy_source,
     }
     request_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")

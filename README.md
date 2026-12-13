@@ -179,7 +179,21 @@ threshold, and the decision comes back with the policy that produced it.
 | `permissive` | 0.80 | 0.60 | only high-confidence blocks, fewer false positives and more misses |
 
 `GET /api/policies` publishes the values, `GET /api/rules` publishes the rule set they run
-against, and an unknown policy is a 422 that names the ones that exist. `DEFAULT_POLICY`
+against, and an unknown policy is a 422 that names the ones that exist.
+
+**Per-application policies.** A key label is the application identity, so a policy can be
+attached to a caller instead of to every request: `AGENTGUARD_APP_POLICIES="console:balanced,ingest:strict!"`.
+A trailing `!` pins the policy, and a pinned application cannot loosen its own guard by
+asking for a different one. Resolution order is pinned application policy, then the
+request's choice, then the application default, then the server default, and the decision
+returns `policy_source` (`application_pinned` / `request` / `application` / `default`) so a
+caller can see which rule chose the thresholds. A malformed entry fails at startup rather
+than silently leaving that application on the default.
+
+**Policy testing.** `POST /api/policies/test` scores up to 20 texts under one policy and
+compares others, and writes nothing to the audit log: a dry run cannot pollute the
+evidence. `{"texts": [...], "policy": "strict", "compare": ["permissive"]}` returns the
+decision under each policy plus a per-policy summary. `DEFAULT_POLICY`
 changes the server default; the thresholds themselves stay configurable through
 `BLOCK_THRESHOLD`, `REVIEW_THRESHOLD` and the `POLICY_*` variables.
 
@@ -278,6 +292,7 @@ policy, and it is stated in [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 | GET | `/api/events/export?format=csv\|json&limit=2000` | safe export of the stored rows (redaction and the length cap were applied at write time, so an export cannot reveal more than the log holds) |
 | GET | `/api/rules` | the whole rule set: id, category, weight, description, pattern, plus `rules_version` |
 | GET | `/api/policies` | the named detection policies (`strict`, `balanced`, `permissive`), their thresholds and the server default |
+| POST | `/api/policies/test` | dry-run these texts under a policy and compare others; nothing is recorded |
 | GET | `/api/metrics?window_hours=24` | request outcomes, per-path and per-key counts, latency p50/p90/p95/p99 over a bounded window |
 | GET | `/api/events/stats` | counts by decision and category |
 | GET | `/api/events/{id}` | one event with its evidence |
@@ -393,7 +408,7 @@ so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 107 tests
+cd backend && python -m pytest -q     # 116 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked
