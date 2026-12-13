@@ -18,7 +18,7 @@ redaction work.
 | Backend framework | FastAPI 0.162.5 on uvicorn, lifespan-managed startup, Pydantic v2 models | PASS |
 | Backend entry point | `backend/app/main.py`, ASGI `app`; start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT` | PASS |
 | Deployment | Vercel (frontend) and Render (API), both Git-linked; `render.yaml` and `frontend/vercel.json` in the repo | PASS |
-| Package pinning | Python pinned in `requirements.txt`; JS dependencies pinned in `package.json` with `package-lock.json` | PASS |
+| Package pinning | Python pinned in `requirements.txt`; JS dependencies pinned in `package.json`. **Was FAIL in 1.1.0**: `package-lock.json` was out of sync (it pinned typescript 7.0.2 against a 4.9.5 requirement) so `npm ci` failed with `EUSAGE` and the console build was not reproducible. Regenerated; `npm ci` now installs 1287 packages and `npm run build` succeeds | PASS (fixed) |
 
 ## Backend routes, traced end to end
 
@@ -85,7 +85,7 @@ per-feature matrix.
 
 | Area | Finding | Status |
 |---|---|---|
-| Backend suite | 24 tests, `python -m pytest -q` → 19 passed. Covers health, analyze decisions, rule ids and spans, heuristics, classifier probability, 422 validation, audit logging, redaction, benchmark self-consistency, pipeline enforcement (block never reaches the model), document dropping, fail-closed | PASS |
+| Backend suite | 76 tests, `python -m pytest -q` → 76 passed in 4.65s. Covers health, analyze decisions, rule ids and spans, heuristics, classifier probability, 422 validation, audit logging, redaction, benchmark self-consistency, pipeline enforcement (block never reaches the model), document dropping, fail-closed at every stage, the six malformed-body defects, retention and deletion, rate-limit coverage of every route, and documentation drift | PASS |
 | Frontend tests | **MISSING**: the console has no unit tests. Its behaviour is covered end to end by the responsive harness and manual checks; a component test layer is the honest next step | MISSING (documented) |
 | Enforcement proof | Tests assert the model's invocation counter does not move on a blocked request, and that a dropped document's text never reaches the answer | PASS (new) |
 
@@ -105,13 +105,33 @@ bar overflowed below 400 px.
 Full evidence, including the 48-check matrix and screenshots, is in
 `RESPONSIVE_TEST_REPORT.md`.
 
+## Second pass: six defects found on the live 1.1.0 deployment
+
+Every one of these was found by calling the deployed API, not by reading the code. They
+were fixed in 1.2.0 and each is pinned by a test in `tests/test_hardening.py`.
+
+| # | Finding | Status |
+|---|---|---|
+| 1 | `POST /api/pipeline/run` answered **500** to malformed bodies. The route took a raw dict, so a number, null, string document list, list-of-strings, numeric document text or numeric tool output crashed inside the detector. Four of the six reproduced against production | FAIL → PASS (fixed): `PipelineRequest`, 422 with a field path |
+| 2 | Fail-closed covered the user message only. Retrieved documents and tool output were not escalated, so the one path an attacker actually controls could stay open | FAIL → PASS (fixed): `escalation_decision()` applies at every stage; `FAIL_MODE=open` is the only way past it and is named in the response |
+| 3 | `SECURITY_REVIEW.md` claimed `EVENTS_MAX_ROWS` bounded the table. No such code path existed anywhere in the backend | FAIL → PASS (fixed): `enforce_retention()` runs on every insert, applies the row cap and the age cap, and a drift test fails the build if a documented control has no implementation |
+| 4 | No deletion path, so half of the retention/redaction/deletion rule was unmet | MISSING → PASS (new): `DELETE /api/admin/events/{id}`, `POST /api/admin/events/purge?confirm=true`, `admin` scope, deletion counted in the request log |
+| 5 | `/api/events` (returns stored payloads) and `/api/benchmark` (recomputes 429 rows) had no rate limit at all | FAIL → PASS (fixed): prefix and default rules, so every `/api/` route has a bucket, asserted from the OpenAPI document |
+| 6 | `package-lock.json` out of sync: `npm ci` failed, so the console build was not reproducible | FAIL → PASS (fixed) |
+
+Two further gaps found while fixing the above: a body with no `Content-Type` header reached
+the parser (now 415), and `STORE_PAYLOAD_TEXT=false` would still have stored the payload
+fragments carried in `signals.matches[].match` (now dropped with the payload).
+
 ## Summary
 
 | Status | Count |
 |---|---|
 | PASS | 37 |
-| FAIL (fixed in this pass) | 2 |
-| MISSING (fixed in this pass) | 6 |
+| FAIL (fixed in the first pass) | 2 |
+| MISSING (fixed in the first pass) | 6 |
+| FAIL (fixed in the second pass) | 5 |
+| MISSING (fixed in the second pass) | 1 |
 | MISSING (accepted, documented) | 1 — frontend unit tests |
 | BLOCKED | 1 — persistent audit log needs a Render disk |
 | NOT APPLICABLE | 4 |

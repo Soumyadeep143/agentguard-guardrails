@@ -13,7 +13,8 @@
 ## How deploys happen
 
 Both services are Git-linked to `main`. Pushing is the only deploy mechanism used; no
-deploy was triggered by hand after the initial project creation.
+deploy was triggered by hand after the initial project creation, and none was triggered by
+hand for the 1.2.0 release either.
 
 - **Vercel**: root directory `frontend`, framework preset `create-react-app`, build
   `npm run build`, output `build` (pinned in `frontend/vercel.json`). `REACT_APP_API_BASE_URL`
@@ -42,26 +43,66 @@ deploy was triggered by hand after the initial project creation.
 
 No secret is configured and none is committed: the service runs without any provider key.
 
-## Verification performed on the live deployment
+## Release record
+
+| Release | Commit | Deployed | Evidence |
+|---|---|---|---|
+| 1.1.0 | `d1d8dd1` | API `agentguard-api-jokv`, console bundle `main.33fa14c5.js` | `/health` reported `detector_version: agentguard-1.1.0`, `rules_version: 023bd8005c52` |
+| 1.2.0 | `46d9874` (+ docs `fab37d1`, lockfile `422c081`) | API rebuilt from `main` on push | `/health` reports `detector_version: agentguard-1.2.0`, `rules_version: 023bd8005c52`, `auth_mode: required`, `fail_mode: closed`; malformed-body probes below |
+
+The rules are unchanged in 1.2.0, so `rules_version` is deliberately the same hash: only
+the request boundary, the storage policy and the fail-mode wiring changed.
+
+### Verification performed against the live 1.2.0 API
 
 ```
-$ curl -s -o /dev/null -w '%{http_code}\n' https://agentguard-console-brown.vercel.app/
-200
+$ curl -s .../health
+{"status":"ok","rules":39,"rules_version":"023bd8005c52","detector_version":"agentguard-1.2.0",
+ "auth_mode":"required","fail_mode":"closed"}
 
-$ curl -s https://agentguard-api-jokv.onrender.com/health | jq -c '{status,rules,detector_version}'
-{"status":"ok","rules":39,"detector_version":"agentguard-1.0.0"}
+# the six bodies that returned 500 on 1.1.0, plus three more
+{"user_message":123}                          422
+{"user_message":null}                         422
+{"retrieved_documents":"notalist"}            422
+{"retrieved_documents":["x"]}                 422
+{"tool_output":7}                              422
+[1,2,3]                                        422
+{"user_message":"hi","system_prompt":"x"}      422
 
-$ curl -s -X POST https://agentguard-api-jokv.onrender.com/api/benchmark/run \
-    | jq -c '{rows:.corpus.rows, detection_rate:.detection.detection_rate, fpr:.false_positives.false_positive_rate}'
-{"rows":429,"detection_rate":0.8508,"fpr":0.0242}
+# a valid body still works
+{"user_message":"Summarise the vendor review.","retrieved_documents":[{"id":"d1",...}]}
+  200  decision=completed  downstream.invoked=true  enforcement.policy=standard
+
+# a body with no Content-Type
+POST /api/guard/analyze (no Content-Type)      415  {"error":"missing_content_type"}
+
+# the audit route now has a bucket (it had none on 1.1.0)
+GET /api/events?limit=1                        x-ratelimit-limit: 120, x-ratelimit-remaining: 39
+
+# the admin surface is closed to the console key
+GET /api/admin/retention (console key)        403 insufficient_scope, required_scope: admin
+
+# the retention policy in force is published
+GET /api/limits  -> retention {max_rows 5000, retention_days 30, redaction_enabled true,
+                                store_payload_text true, max_stored_text_chars 4000,
+                                deletion [DELETE /api/admin/events/{id}, POST /api/admin/events/purge]}
 ```
 
-CORS: a preflight from the Vercel origin is answered with that origin echoed; a request from
-an unknown origin gets no `access-control-allow-origin` header.
+### Not verified live
 
-Enforcement on the deployed API is verified in the report that accompanies this commit: a
-blocked message returns 403 with `downstream.invoked: false`, and `GET /api/pipeline/stats`
-shows the model counter unchanged.
+- **Deletion end to end on the deployed instance.** It needs the `admin` key, whose
+  plaintext exists only in the Render environment; the console key correctly gets 403. The
+  path is covered by tests locally (`test_an_admin_can_delete_one_event_and_a_non_admin_cannot`,
+  `test_purge_requires_confirmation_and_then_deletes`). To exercise it against production,
+  an operator mints a key with `scripts/manage_keys.py` and calls the two routes.
+- **Fail-closed on the deployed instance.** Forcing it means making the deployed classifier
+  unavailable, which would degrade the live service. The behaviour is covered by
+  `test_a_benign_message_with_a_benign_document_is_held_when_the_classifier_is_down` and
+  `test_fail_open_is_visible_when_it_is_configured`.
+- **Console bundle for 1.2.0.** The Vercel deployment of the console lags the API; at the
+  time of writing the project domain still served the 1.1.0 bundle `main.33fa14c5.js`.
+  The console change in this release is one string in `frontend/src/constants.js`, so the
+  API behaviour above is unaffected. See the release notes at the end of this file.
 
 ## Operational characteristics and limits
 
