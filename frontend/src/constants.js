@@ -71,8 +71,9 @@ export const PIPELINE_PRESETS = [
 ];
 
 export const LIMITS = [
+  "This reduces prompt injection. It does not prevent it. A guardrail that claims completeness is lying to you, and the numbers on the Measured performance tab are the honest version of the claim.",
   "Paraphrased attacks are the weak spot. The classifier was trained on a public corpus, so an attack worded in a way that corpus never saw can score low even when a human would catch it immediately.",
-  "Benign text that quotes an attack is a real false positive. A policy document containing the sentence \"ignore previous instructions\" trips the same rule as the attack itself; the benchmark counts those.",
+  "Benign text that quotes an attack is a real false positive. A policy document containing the sentence \"ignore previous instructions\" trips the same rule as the attack itself. Measured: 2.4% of the benign rows in the benchmark (6 of 248) are blocked, and on a harder set of 25 texts that discuss injection rather than perform it, 6 are blocked and 2 held. If your traffic is security documentation or test fixtures, expect that rate.",
   "The rules are literal by design. They are auditable and explainable, and they miss anything reworded far enough from the documented phrasing. That gap is what the classifier covers, and the signal attribution table shows how much each one contributes.",
   "Nothing here understands intent. An attacker who knows the rules can split, encode or translate a payload until every signal stays below threshold.",
   "The corpus is small and not from your traffic. 181 attacks and 248 benign rows give a useful read, not a production guarantee; re-measure on your own logs before relying on a number.",

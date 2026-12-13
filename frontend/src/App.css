@@ -358,7 +358,13 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   .signal-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* On a phone the shell stops being an app frame: the page itself scrolls, so a thumb
+   swipe moves the document and an automated check that measures document height sees
+   the whole page rather than one screen. */
 @media (max-width: 560px) {
+  .app { height: auto; min-height: 100dvh; overflow: visible; }
+  .main { overflow: visible; }
+  .footer { position: static; }
   .tabs { padding: 0 8px; }
   .tabs__item { padding: 11px 7px; font-size: 12px; }
   .tabs__link { display: none; }
