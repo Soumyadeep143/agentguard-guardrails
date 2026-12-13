@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AgentGuard API",
-    version="1.0.0",
+    version="1.2.0",
     description=(
         "Inspects untrusted text before it reaches a model or a tool. Three signals: deterministic "
         "rules, structural heuristics and a trained classifier, fused into one score with a per-signal "
@@ -108,6 +108,9 @@ async def root():
             "GET /api/events/stats",
             "GET /api/benchmark",
             "POST /api/benchmark/run",
+            "GET /api/admin/retention",
+            "DELETE /api/admin/events/{id}",
+            "POST /api/admin/events/purge",
             "GET /api/meta",
             "GET /api/limits",
             "GET /health",
@@ -164,6 +167,7 @@ async def limits(request: Request):
         "fail_mode": app.state.fail_mode,
         "rejections_total": limiter.rejections,
         "checked_total": limiter.hits,
+        "retention": events_service.retention_policy(),
         "on_reject": {"status": 429, "headers": ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining"]},
     }
 

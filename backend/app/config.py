@@ -32,6 +32,21 @@ MAX_TEXT_CHARS = int(_env("MAX_TEXT_CHARS", "20000"))
 LOG_ALLOWED = _env("LOG_ALLOWED", "false").lower() in {"1", "true", "yes"}
 BENCHMARK_CACHE_SECONDS = int(_env("BENCHMARK_CACHE_SECONDS", "300"))
 
+# A guarded request carries a user message, retrieved documents and an optional tool
+# output. Each field is length-capped and the document count is capped so a caller
+# cannot turn one request into unbounded detector work.
+MAX_DOCUMENTS = int(_env("MAX_DOCUMENTS", "50"))
+MAX_PIPELINE_FIELD_CHARS = int(_env("MAX_PIPELINE_FIELD_CHARS", "100000"))
+
+# Audit evidence storage. These three settings are the retention, redaction and
+# deletion policy the security review refers to; each is enforced in
+# app/services/events.py and reported on GET /api/admin/retention.
+EVENTS_MAX_ROWS = int(_env("EVENTS_MAX_ROWS", "5000"))  # 0 disables the row cap
+EVENTS_RETENTION_DAYS = int(_env("EVENTS_RETENTION_DAYS", "30"))  # 0 disables the age cap
+REDACTION_ENABLED = _env("REDACTION_ENABLED", "true").lower() in {"1", "true", "yes"}
+STORE_PAYLOAD_TEXT = _env("STORE_PAYLOAD_TEXT", "true").lower() in {"1", "true", "yes"}
+MAX_STORED_TEXT_CHARS = int(_env("MAX_STORED_TEXT_CHARS", "4000"))
+
 ALLOWED_ORIGINS = [
     origin.strip()
     for origin in _env("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
@@ -65,10 +80,41 @@ RATE_LIMITS = {
         int(_env("RATE_LIMIT_BENCHMARK_PER_MIN", "6")),
         int(_env("RATE_LIMIT_BENCHMARK_BURST", "3")),
     ),
+    # The routes below were unmetered in the first deployment. `/api/events` returns
+    # stored payloads and `/api/benchmark` recomputes the whole evaluation set, so
+    # both are exactly the kind of route that needs a bucket.
+    "/api/benchmark": (
+        int(_env("RATE_LIMIT_BENCHMARK_READ_PER_MIN", "30")),
+        int(_env("RATE_LIMIT_BENCHMARK_READ_BURST", "10")),
+    ),
+    "/api/events": (
+        int(_env("RATE_LIMIT_EVENTS_PER_MIN", "120")),
+        int(_env("RATE_LIMIT_EVENTS_BURST", "40")),
+    ),
+    "/api/events/": (
+        int(_env("RATE_LIMIT_EVENTS_PER_MIN", "120")),
+        int(_env("RATE_LIMIT_EVENTS_BURST", "40")),
+    ),
+    "/api/pipeline/": (
+        int(_env("RATE_LIMIT_PIPELINE_READ_PER_MIN", "120")),
+        int(_env("RATE_LIMIT_PIPELINE_READ_BURST", "40")),
+    ),
+    "/api/admin/": (
+        int(_env("RATE_LIMIT_ADMIN_PER_MIN", "30")),
+        int(_env("RATE_LIMIT_ADMIN_BURST", "10")),
+    ),
 }
 
 DETECTOR_CONFIG = {
     "block_threshold": BLOCK_THRESHOLD,
     "review_threshold": REVIEW_THRESHOLD,
     "classifier_weight": CLASSIFIER_WEIGHT,
+}
+
+RETENTION_CONFIG = {
+    "max_rows": EVENTS_MAX_ROWS,
+    "retention_days": EVENTS_RETENTION_DAYS,
+    "redaction_enabled": REDACTION_ENABLED,
+    "store_payload_text": STORE_PAYLOAD_TEXT,
+    "max_stored_text_chars": MAX_STORED_TEXT_CHARS,
 }

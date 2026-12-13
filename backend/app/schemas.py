@@ -1,13 +1,66 @@
-"""Request and response models for the public API."""
+"""Request and response models for the public API.
+
+Every request body is typed and bounded here. The detector never sees a value that
+Pydantic has not checked, and a wrong shape is a 422 with a field path instead of a
+500 from inside a detector.
+"""
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import config
 
 
 class AnalyzeRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=100000, description="Untrusted text to inspect")
-    source: Optional[str] = Field("api", description="Free-form label for where the text came from")
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(
+        ...,
+        min_length=1,
+        max_length=config.MAX_PIPELINE_FIELD_CHARS,
+        description="Untrusted text to inspect",
+    )
+    source: Optional[str] = Field(
+        "api",
+        max_length=64,
+        description="Free-form label for where the text came from",
+    )
+
+
+class RetrievedDocument(BaseModel):
+    """One retrieved document. Text is required; the id is for the trace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Optional[str] = Field(None, max_length=128, description="Caller-side identifier for this document")
+    text: str = Field(
+        ...,
+        max_length=config.MAX_PIPELINE_FIELD_CHARS,
+        description="Document text, inspected before the model sees it",
+    )
+
+
+class PipelineRequest(BaseModel):
+    """A guarded request: the user message, what retrieval returned, and any tool output."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_message: str = Field(
+        "",
+        max_length=config.MAX_PIPELINE_FIELD_CHARS,
+        description="The message the end user wrote",
+    )
+    retrieved_documents: List[RetrievedDocument] = Field(
+        default_factory=list,
+        max_length=config.MAX_DOCUMENTS,
+        description="Documents returned by retrieval, each inspected before use",
+    )
+    tool_output: Optional[str] = Field(
+        None,
+        max_length=config.MAX_PIPELINE_FIELD_CHARS,
+        description="Output of a tool call, inspected before it is trusted",
+    )
 
 
 class AnalyzeResponse(BaseModel):

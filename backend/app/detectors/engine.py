@@ -21,7 +21,7 @@ from typing import Dict, List
 
 from app.detectors import heuristics, rules
 
-DETECTOR_VERSION = "agentguard-1.1.0"
+DETECTOR_VERSION = "agentguard-1.2.0"
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:

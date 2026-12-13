@@ -16,12 +16,37 @@ from typing import Dict, Optional, Tuple
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-# path -> (requests per minute, burst capacity)
+# path -> (requests per minute, burst capacity). A key ending in "/" is a prefix
+# rule, so one entry covers every id under it. DEFAULT_API applies to any other
+# /api/ path, so a new route cannot ship without a bucket by omission.
 DEFAULT_RULES: Dict[str, Tuple[int, int]] = {
     "/api/guard/analyze": (60, 20),
     "/api/pipeline/run": (30, 12),
     "/api/benchmark/run": (6, 3),
+    "/api/benchmark": (30, 10),
+    "/api/events": (120, 40),
+    "/api/events/": (120, 40),
+    "/api/pipeline/": (120, 40),
+    "/api/admin/": (30, 10),
 }
+DEFAULT_API_RULE: Tuple[int, int] = (120, 40)
+
+
+def rule_for(rules: Dict[str, Tuple[int, int]], path: str) -> Optional[Tuple[int, int]]:
+    """Exact match first, then the longest matching prefix rule, then the API default."""
+    if path in rules:
+        return rules[path]
+    best: Optional[Tuple[int, int]] = None
+    best_len = -1
+    for candidate, rule in rules.items():
+        if candidate.endswith("/") and path.startswith(candidate) and len(candidate) > best_len:
+            best = rule
+            best_len = len(candidate)
+    if best is not None:
+        return best
+    if path.startswith("/api/"):
+        return DEFAULT_API_RULE
+    return None
 
 
 class TokenBucket:
@@ -69,7 +94,7 @@ class RateLimiter:
 
     def check(self, client: str, path: str, now: Optional[float] = None) -> Dict[str, object]:
         """Return the outcome for this request: tracked, allowed and what is left."""
-        rule = self.rules.get(path)
+        rule = rule_for(self.rules, path)
         if not self.enabled or rule is None:
             return {"tracked": False, "limited": False}
         now = time.monotonic() if now is None else now

@@ -11,7 +11,7 @@ SSNs in clear text. `app/security/redaction.py` removes them before insert.
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from app import config
@@ -56,6 +56,7 @@ MIGRATIONS = {
         ("redactions", "TEXT NOT NULL DEFAULT '[]'"),
         ("original_length", "INTEGER NOT NULL DEFAULT 0"),
         ("redacted", "INTEGER NOT NULL DEFAULT 0"),
+        ("text_stored", "INTEGER NOT NULL DEFAULT 1"),
     ]
 }
 
@@ -86,41 +87,130 @@ def init_db() -> bool:
         return False
 
 
+def _stored_signals(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The signal summary kept in the audit row.
+
+    A rule match carries the matched substring, which is a fragment of the payload.
+    With `STORE_PAYLOAD_TEXT=false` those fragments are dropped too, otherwise
+    "store no payload" would be false: the text would survive inside `signals`.
+    """
+    matches = []
+    for item in result["matches"][:8]:
+        kept = {key: item[key] for key in ("rule_id", "category", "description", "weight", "start", "end") if key in item}
+        if config.STORE_PAYLOAD_TEXT and item.get("match"):
+            kept["match"] = item["match"][:120]
+        matches.append(kept)
+    return {
+        "scoring": result["scoring"],
+        "matches": matches,
+        "heuristics": [item for item in result["heuristics"] if item["score"] > 0],
+        "classifier": result["classifier"],
+    }
+
+
 def record(result: Dict[str, Any], text: str, source: str, request_id: str) -> bool:
-    safe_text, findings = redact(text)
+    """Store one decision, under the configured redaction and retention policy.
+
+    - `REDACTION_ENABLED=false` stores the payload unredacted; it is off by default
+      because a log is not a credential store.
+    - `STORE_PAYLOAD_TEXT=false` stores no payload at all, only its SHA-256, so the
+      decision and its signals survive but the text does not.
+    - `MAX_STORED_TEXT_CHARS` caps what is kept, so one large document cannot bloat
+      the table.
+    - `EVENTS_MAX_ROWS` and `EVENTS_RETENTION_DAYS` are enforced after every insert.
+    """
+    safe_text, findings = redact(text) if config.REDACTION_ENABLED else (text, [])
+    stored_text = safe_text[: config.MAX_STORED_TEXT_CHARS] if config.STORE_PAYLOAD_TEXT else ""
     try:
         with _connect() as conn:
             conn.execute(
                 "INSERT INTO events (request_id, created_at, decision, score, text, text_sha256, source, categories, "
-                "signals, explanation, latency_ms, redactions, original_length, redacted) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "signals, explanation, latency_ms, redactions, original_length, redacted, text_stored) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     request_id,
                     datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                     result["decision"],
                     result["score"],
-                    safe_text,
+                    stored_text,
                     hashlib.sha256(text.encode("utf-8")).hexdigest(),
                     source,
                     json.dumps(result["categories"]),
-                    json.dumps(
-                        {
-                            "scoring": result["scoring"],
-                            "matches": result["matches"][:8],
-                            "heuristics": [item for item in result["heuristics"] if item["score"] > 0],
-                            "classifier": result["classifier"],
-                        }
-                    ),
+                    json.dumps(_stored_signals(result)),
                     result["explanation"],
                     result["latency_ms"],
                     json.dumps(findings),
                     len(text),
                     1 if findings else 0,
+                    1 if config.STORE_PAYLOAD_TEXT else 0,
                 ),
             )
+            enforce_retention(conn)
         return True
     except Exception:  # pragma: no cover
         return False
+
+
+def retention_policy() -> Dict[str, Any]:
+    """The retention, redaction and deletion policy actually in force."""
+    return {
+        "max_rows": config.EVENTS_MAX_ROWS,
+        "retention_days": config.EVENTS_RETENTION_DAYS,
+        "redaction_enabled": config.REDACTION_ENABLED,
+        "store_payload_text": config.STORE_PAYLOAD_TEXT,
+        "max_stored_text_chars": config.MAX_STORED_TEXT_CHARS,
+        "enforced_on": "every insert, in enforce_retention()",
+        "deletion": ["DELETE /api/admin/events/{id}", "POST /api/admin/events/purge"],
+        "storage": str(config.EVENTS_DB_PATH),
+    }
+
+
+def enforce_retention(conn: sqlite3.Connection) -> Dict[str, int]:
+    """Apply the row cap and the age cap. Returns how many rows each rule removed."""
+    removed_rows = 0
+    removed_aged = 0
+    max_rows = config.EVENTS_MAX_ROWS
+    if max_rows > 0:
+        cursor = conn.execute(
+            "DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)",
+            (max_rows,),
+        )
+        removed_rows = cursor.rowcount or 0
+    days = config.EVENTS_RETENTION_DAYS
+    if days > 0:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="milliseconds")
+        cursor = conn.execute("DELETE FROM events WHERE created_at < ?", (cutoff,))
+        removed_aged = cursor.rowcount or 0
+    return {"over_row_cap": removed_rows, "older_than_retention": removed_aged}
+
+
+def delete_event(event_id: int) -> bool:
+    """Delete one audit row. Returns False when the id is not there."""
+    try:
+        with _connect() as conn:
+            cursor = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+        return bool(cursor.rowcount)
+    except Exception:  # pragma: no cover
+        return False
+
+
+def purge_events(before: Optional[str] = None, decision: Optional[str] = None) -> int:
+    """Delete every row matching the filters, or every row when none are given."""
+    clauses: List[str] = []
+    params: List[Any] = []
+    if before:
+        clauses.append("created_at < ?")
+        params.append(before)
+    if decision:
+        clauses.append("decision = ?")
+        params.append(decision)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    try:
+        with _connect() as conn:
+            cursor = conn.execute(f"DELETE FROM events{where}", params)
+        return cursor.rowcount or 0
+    except Exception:  # pragma: no cover
+        return 0
 
 
 def record_pipeline(run: Dict[str, Any]) -> bool:
@@ -163,6 +253,7 @@ def _row_to_dict(row: sqlite3.Row, include_text: bool = True) -> Dict[str, Any]:
         "redactions": json.loads(row["redactions"]) if "redactions" in row.keys() else [],
         "redacted": bool(row["redacted"]) if "redacted" in row.keys() else False,
         "original_length": row["original_length"] if "original_length" in row.keys() else None,
+        "text_stored": bool(row["text_stored"]) if "text_stored" in row.keys() else True,
     }
     if include_text:
         item["text"] = row["text"]
@@ -224,6 +315,15 @@ def list_pipeline_runs(limit: int = 20) -> List[Dict[str, Any]]:
         return []
 
 
+def count_events() -> int:
+    """Total rows currently in the audit table, used by the retention tests."""
+    try:
+        with _connect() as conn:
+            return conn.execute("SELECT COUNT(*) AS c FROM events").fetchone()["c"]
+    except Exception:  # pragma: no cover
+        return 0
+
+
 def stats(include_benchmark: bool = False) -> Dict[str, Any]:
     where = "" if include_benchmark else " WHERE source != 'benchmark'"
     try:
@@ -254,6 +354,7 @@ def stats(include_benchmark: bool = False) -> Dict[str, Any]:
             "today": recent,
             "pipeline_runs": pipeline_total,
             "pipeline_blocked_before_model": pipeline_blocked,
+            "retention": retention_policy(),
         }
     except Exception:  # pragma: no cover
         return {"total": 0, "by_decision": {}, "by_category": {}, "redacted_events": 0, "today": 0, "pipeline_runs": 0, "pipeline_blocked_before_model": 0}

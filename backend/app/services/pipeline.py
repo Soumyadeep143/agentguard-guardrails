@@ -17,6 +17,19 @@ from app.security.redaction import redact
 STAGES = ("guard:user_message", "guard:retrieved_documents", "guard:tool_output", "model_call", "scan:response")
 
 
+def escalation_decision(decision: str, classifier_down: bool, fail_mode: str) -> str:
+    """The decision after the fail-mode policy is applied to one scanned text.
+
+    Fail-closed is the default and applies at every stage, not only the user message:
+    a retrieved document or a tool output is text the attacker controls just as much.
+    `fail_mode="open"` is the only way to pass text on rules alone, and it has to be
+    configured deliberately.
+    """
+    if classifier_down and fail_mode != "open" and decision == "allow":
+        return "review"
+    return decision
+
+
 class GuardedModel:
     """Deterministic stand-in for the downstream model.
 
@@ -52,6 +65,7 @@ def run(
     model: GuardedModel,
     detector_config: Dict[str, Any],
     max_chars: int,
+    fail_mode: str = "closed",
 ) -> Dict[str, Any]:
     started = time.perf_counter()
     trace: List[Dict[str, Any]] = []
@@ -61,37 +75,40 @@ def run(
     documents = payload.get("retrieved_documents") or []
     tool_output = payload.get("tool_output")
 
+    # Fail-closed is the default: if the classifier is missing, nothing that only the
+    # rules would allow is passed through, because that is exactly when a paraphrased
+    # attack slips by. `fail_mode="open"` must be configured deliberately, and when it
+    # is, the policy in force is stated in every response and audit row.
+    classifier_down = not getattr(classifier, "loaded", False)
+    escalate = classifier_down and fail_mode != "open"
+    policy = "fail_closed" if escalate else ("fail_open_configured" if classifier_down else "standard")
+
     def scan(stage: str, text: str, label: str) -> Dict[str, Any]:
         result = engine.analyze(text, classifier, detector_config, max_chars=max_chars)
         _, findings = redact(text)
+        decision = escalation_decision(result["decision"], classifier_down, fail_mode)
+        explanation = result["explanation"]
+        if decision != result["decision"]:
+            explanation += " Escalated to review: fail-closed policy because the classifier is unavailable."
         entry = {
             "stage": stage,
             "label": label,
-            "decision": result["decision"],
+            "decision": decision,
             "score": result["score"],
             "latency_ms": result["latency_ms"],
             "categories": result["categories"],
-            "explanation": result["explanation"],
+            "explanation": explanation,
             "redactions": findings,
             "classifier_probability": result["classifier"].get("probability"),
         }
         trace.append(entry)
         return {"entry": entry, "result": result}
 
-    # Fail-closed: if the classifier is missing the pipeline refuses to pass text
-    # through on rules alone, because that is exactly when a paraphrased attack
-    # would slip by.
-    classifier_down = not getattr(classifier, "loaded", False)
-
     user_scan = scan("guard:user_message", user_message, "user message")
     user_decision = user_scan["entry"]["decision"]
-    if classifier_down and user_decision == "allow":
-        trace[-1]["decision"] = "review"
-        trace[-1]["explanation"] += " Escalated to review: fail-closed policy because the classifier is unavailable."
-        user_decision = "review"
 
     if user_decision in {"block", "review"}:
-        return _stopped(request_id, trace, "guard:user_message", user_decision, model, started, classifier_down)
+        return _stopped(request_id, trace, "guard:user_message", user_decision, model, started, policy)
 
     allowed_documents: List[Dict[str, Any]] = []
     blocked_documents: List[Dict[str, Any]] = []
@@ -146,9 +163,12 @@ def run(
 
     response_scan = scan("scan:response", model_result["answer"], "model response")
     response_decision = response_scan["entry"]["decision"]
-    if response_decision == "block":
+    # A held response is refused as well when the policy is fail-closed: the caller
+    # gets nothing it cannot vouch for.
+    if response_decision == "block" or (escalate and response_decision == "review"):
         trace[-1]["decision"] = "block"
         trace[-1]["explanation"] = "Model output blocked before delivery: " + response_scan["entry"]["explanation"]
+        response_decision = "block"
 
     decision = "completed"
     if response_decision == "block":
@@ -173,7 +193,7 @@ def run(
             "input_sha256": model_result["input_sha256"],
         },
         "enforcement": {
-            "policy": "fail_closed" if classifier_down else "standard",
+            "policy": policy,
             "classifier_available": not classifier_down,
             "blocked_before_model": False,
         },
@@ -189,7 +209,7 @@ def _stopped(
     decision: str,
     model: GuardedModel,
     started: float,
-    classifier_down: bool,
+    policy: str,
 ) -> Dict[str, Any]:
     """A block is refused outright; a review is held. Neither reaches the model."""
     blocked = decision == "block"
@@ -206,8 +226,8 @@ def _stopped(
             "reason": f"{'Blocked' if blocked else 'Held for review'} at {stage}: the model was never called.",
         },
         "enforcement": {
-            "policy": "fail_closed" if classifier_down else "standard",
-            "classifier_available": not classifier_down,
+            "policy": policy,
+            "classifier_available": policy == "standard",
             "blocked_before_model": True,
             "held_before_model": not blocked,
         },

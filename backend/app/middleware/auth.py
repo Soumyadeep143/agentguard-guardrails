@@ -98,7 +98,12 @@ class AuthMiddleware:
 
 
 class ContentTypeMiddleware:
-    """Reject a body that is not JSON before any parser or detector sees it."""
+    """Reject a body that is not JSON before any parser or detector sees it.
+
+    A body with no content type at all is refused too: FastAPI would parse it happily,
+    which means a client could reach a detector with a shape the boundary never
+    checked. A request with no body (a GET, or a DELETE with no payload) is unaffected.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -110,6 +115,14 @@ class ContentTypeMiddleware:
 
         headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in scope.get("headers", [])}
         content_type = headers.get("content-type", "").split(";")[0].strip().lower()
+        has_body = False
+        try:
+            has_body = int(headers.get("content-length", "0") or 0) > 0
+        except ValueError:
+            has_body = True
+        if "transfer-encoding" in headers:
+            has_body = True
+
         if content_type and content_type != "application/json":
             body, response_headers = _json(
                 415,
@@ -117,6 +130,18 @@ class ContentTypeMiddleware:
                     "error": "unsupported_media_type",
                     "message": "Send the body as application/json.",
                     "received_content_type": content_type or None,
+                },
+            )
+            await send({"type": "http.response.start", "status": 415, "headers": response_headers})
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        if has_body and not content_type:
+            body, response_headers = _json(
+                415,
+                {
+                    "error": "missing_content_type",
+                    "message": "Send the body as application/json. A body with no Content-Type header is refused.",
                 },
             )
             await send({"type": "http.response.start", "status": 415, "headers": response_headers})

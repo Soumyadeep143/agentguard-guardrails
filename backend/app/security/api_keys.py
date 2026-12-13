@@ -142,6 +142,8 @@ def resolve_scope(path: str) -> Optional[str]:
     """The scope a path requires, or None when it is public/unmapped."""
     if path in PUBLIC_PATHS:
         return None
+    if path.startswith("/api/admin/"):
+        return "admin"
     for scope, paths in SCOPES.items():
         if path in paths:
             return scope

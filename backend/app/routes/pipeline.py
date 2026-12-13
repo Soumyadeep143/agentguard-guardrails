@@ -4,20 +4,26 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from app import config
+from app.schemas import PipelineRequest
 from app.services import events, pipeline
 
 router = APIRouter(tags=["pipeline"])
 
 
 @router.post("/pipeline/run")
-async def run_pipeline(payload: dict, request: Request):
-    """Inspect the message and every retrieved document, then (only then) call the model."""
+async def run_pipeline(payload: PipelineRequest, request: Request):
+    """Inspect the message and every retrieved document, then (only then) call the model.
+
+    The body is a validated `PipelineRequest`: a wrong shape is a 422 from the schema,
+    never a 500 from inside a detector.
+    """
     result = pipeline.run(
-        payload,
+        payload.model_dump(),
         request.app.state.classifier,
         request.app.state.model,
         config.DETECTOR_CONFIG,
         config.MAX_TEXT_CHARS,
+        fail_mode=getattr(request.app.state, "fail_mode", "closed"),
     )
     events.record_pipeline(result)
     return JSONResponse(status_code=result["http_status"], content=result)
