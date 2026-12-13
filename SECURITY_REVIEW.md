@@ -37,13 +37,21 @@ not a design goal.
 | Control | Value | Behaviour |
 | --- | --- | --- |
 | Body cap | 64 KB (`MAX_BODY_BYTES`) | 413 `payload_too_large`, enforced while streaming, before parsing |
-| Content type | `application/json` on POST/PUT/PATCH | 415 `unsupported_media_type` |
+| Content type | `application/json` on POST/PUT/PATCH | 415 `unsupported_media_type`; a body with no `Content-Type` at all is 415 `missing_content_type`, because FastAPI would otherwise parse it |
 | Malformed JSON | Pydantic validation | 422 with the field path, never a 500 |
-| Text length | 20 000 chars (`MAX_TEXT_CHARS`) | 422 before detection |
-| Rate limits | analyze 60/min burst 20; pipeline 30/min burst 12; benchmark 6/min burst 3, per IP and per key | 429 `rate_limited` with `Retry-After` |
-| Fail mode | `FAIL_MODE=closed` | classifier unavailable → 503 `classifier_unavailable`, no decision |
+| Body schema | `AnalyzeRequest`, `PipelineRequest` | typed fields, `extra="forbid"`, 422 on any wrong shape. This closed six 500s that `POST /api/pipeline/run` returned on malformed bodies |
+| Document count | 50 per pipeline request (`MAX_DOCUMENTS`) | 422 before any detector runs |
+| Text length | 20 000 chars (`MAX_TEXT_CHARS`) | 422 above the field cap, then truncation flagged with `truncated` |
+| Rate limits | see the table in the README | 429 `rate_limited` with `Retry-After`, per IP and per route |
+| Fail mode | `FAIL_MODE=closed` | classifier unavailable → 503 on analyze, and `review` for every stage of the pipeline. `open` is the only way past it and is named in the response |
 
-## 4. Audit log and secret handling
+Rate-limit coverage is enforced by construction, not by remembering to add a route: an
+`/api/` path with no exact rule falls back to a prefix rule and then to the API default, and
+`tests/test_hardening.py::test_no_api_route_ships_without_a_bucket` fails if any route in the
+OpenAPI document has no bucket. `/api/events` and `/api/benchmark` were unmetered in the
+first release; both are metered now.
+
+## 4. Audit log, retention, redaction and deletion
 
 Blocked and held payloads are stored so a block can be argued with. Before storage,
 `app/security/redaction.py` removes credential-shaped strings: AWS keys, GitHub and
@@ -55,9 +63,33 @@ containing an AWS key and a card number, then greps the stored row and the full 
 both strings and asserts zero matches. The deployed instance was checked the same way
 with a live request.
 
-Retention: `EVENTS_MAX_ROWS` bounds the table (oldest rows are dropped). Storage is
-SQLite on `/tmp`, so a restart erases it. That is a real gap for evidence retention and
-is listed in section 7.
+Retention, redaction and deletion are configuration, and the policy in force is published
+by `GET /api/admin/retention` and echoed in `GET /api/limits`:
+
+| Setting | Default | Enforced in | Test |
+| --- | --- | --- | --- |
+| `EVENTS_MAX_ROWS` | 5000 | `services/events.enforce_retention`, after every insert | `test_the_row_cap_actually_deletes_old_rows` |
+| `EVENTS_RETENTION_DAYS` | 30 | same | `test_the_age_cap_actually_deletes_old_rows` |
+| `REDACTION_ENABLED` | true | `services/events.record` | `test_redaction_can_be_switched_off_and_is_on_by_default` |
+| `STORE_PAYLOAD_TEXT` | true | `services/events.record` | `test_payload_text_can_be_switched_off_entirely` |
+| `MAX_STORED_TEXT_CHARS` | 4000 | `services/events.record` | `test_stored_text_is_capped_at_the_configured_length` |
+
+`STORE_PAYLOAD_TEXT=false` stores no payload *and no payload fragment*: the rule matches in
+`signals` carry the matched substring, so those are dropped too. Without that, "no payload"
+would have been false, and a test asserts the string does not appear anywhere in the row.
+
+Deletion is an API operation requiring the `admin` scope: `DELETE /api/admin/events/{id}`
+and `POST /api/admin/events/purge?confirm=true`. A purge without `confirm=true` is a 400,
+and every deletion is counted in the request log, so removing evidence leaves a trace.
+
+**This section previously claimed `EVENTS_MAX_ROWS` bounded the table when no such code
+path existed.** That is worse than a missing control, because it stops anyone looking. The
+enforcer and its tests exist now, and `tests/test_documented_controls.py` fails the build if
+a documented control has no implementation behind it.
+
+Still true and still a gap: storage is SQLite at `EVENTS_DB_PATH`, which is `/tmp` on the
+free Render instance, so a restart erases the log. Retention limits exposure; it does not
+make the log durable. That needs a persistent disk, listed in section 7.
 
 ## 5. Versioning and reproducibility
 
@@ -101,12 +133,14 @@ pinned in the same test file so it cannot grow silently, and the console states 
 3. **Multi-turn state.** Each text is judged alone. An attack split across turns is not
    detected.
 4. **Streaming.** Whole-body inspection only.
-5. **Durable audit.** `/tmp` on the free tier. A restart loses the log.
+5. **Durable audit.** SQLite on `/tmp` on the free tier. Retention bounds the table, but a
+   restart loses the log.
 6. **Rate-limit state is per process.** A second instance would have its own buckets.
 7. **Client IP trust.** The limiter uses the rightmost `X-Forwarded-For` hop, which is
    correct behind Render's proxy and spoofable in a different topology.
 8. **Redaction is pattern-based.** A credential in an unusual format can survive into the
-   stored payload prefix. Redaction reduces exposure; it is not a guarantee.
+   stored payload prefix. Redaction reduces exposure; it is not a guarantee. Setting
+   `STORE_PAYLOAD_TEXT=false` removes the exposure entirely at the cost of the evidence.
 9. **Multi-tenancy is not implemented.** One key set, one event store, one rate-limit
    budget. Tenant isolation is therefore not applicable rather than solved: if this were
    offered to several customers, the key set, the event store and the counters would all

@@ -77,5 +77,5 @@ export const LIMITS = [
   "The rules are literal by design. They are auditable and explainable, and they miss anything reworded far enough from the documented phrasing. That gap is what the classifier covers, and the signal attribution table shows how much each one contributes.",
   "Nothing here understands intent. An attacker who knows the rules can split, encode or translate a payload until every signal stays below threshold.",
   "The corpus is small and not from your traffic. 181 attacks and 248 benign rows give a useful read, not a production guarantee; re-measure on your own logs before relying on a number.",
-  "The audit log stores payloads in plain text. That is deliberate, so evidence is visible, and it means the log itself needs access control and a retention policy.",
+  "The audit log stores the payload that was blocked, with credentials redacted and the text capped at 4,000 characters. Retention is 5,000 rows and 30 days, oldest first, and an admin can delete any row. Turn it down with STORE_PAYLOAD_TEXT=false, which keeps only a hash, or raise it for a longer investigation. On the free instance the database lives on /tmp, so a restart erases it.",
 ];

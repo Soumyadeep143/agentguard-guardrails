@@ -115,9 +115,21 @@ The model is a deterministic extractive stand-in that counts its own invocations
 how the tests prove the block happened before it: a blocked request leaves
 `GET /api/pipeline/stats` unchanged, a clean one increments it. Retrieved documents that
 score at block or review are dropped and listed in `documents.blocked`; the answer never
-contains their text. If the classifier is unavailable the pipeline is **fail-closed**: it
-escalates `allow` to `held for review` and refuses to call the model rather than passing
-text through on rules alone.
+contains their text.
+
+**Fail-closed applies at every stage, not only the user message.** If the classifier is
+unavailable, any text the rules alone would allow, in the message, in a retrieved document
+or in a tool output, is escalated to `review` and the model is never called. The policy in
+force is stated in every response as `enforcement.policy`:
+
+| Value | Meaning |
+|---|---|
+| `standard` | classifier loaded, normal thresholds |
+| `fail_closed` | classifier unavailable, nothing passes on rules alone (the default) |
+| `fail_open_configured` | classifier unavailable and `FAIL_MODE=open` was set deliberately |
+
+`FAIL_MODE=open` is the only way to get a decision without the classifier, and it is
+visible in the response and in the audit row, so a caller cannot be surprised by it.
 
 ## Authentication
 
@@ -131,7 +143,8 @@ Every route that runs a detector requires a developer API key. Send it as `X-API
 | `GET /api/events*`, `/api/pipeline/*` | `events` |
 | `GET /api/benchmark` | `benchmark` |
 | `POST /api/benchmark/run` | `benchmark_run` |
-| anything | `admin` |
+| `GET /api/admin/*`, `DELETE /api/admin/*`, `POST /api/admin/*` | `admin` |
+| anything else | `admin` |
 
 Public: `/`, `/health`, `/docs`, `/openapi.json`, `/api/limits`. A missing key is `401
 missing_api_key` with `WWW-Authenticate`; a key without the scope is `403
@@ -164,8 +177,20 @@ token bucket, and the request body has a hard cap enforced before parsing.
 | `POST /api/guard/analyze` | 60 / minute | 20 |
 | `POST /api/pipeline/run` | 30 / minute | 12 |
 | `POST /api/benchmark/run` | 6 / minute | 3 (it re-scores 429 rows) |
-| anything else | not metered | — |
+| `GET /api/benchmark` | 30 / minute | 10 (the first call in a window computes it) |
+| `GET /api/events`, `GET /api/events/{id}`, `GET /api/events/stats` | 120 / minute | 40 |
+| `GET /api/pipeline/runs`, `GET /api/pipeline/stats` | 120 / minute | 40 |
+| `/api/admin/*` (deletion, retention) | 30 / minute | 10 |
+| any other `/api/` route | 120 / minute | 40 |
 
+Every `/api/` route has a bucket, including ones added later: an unmapped path falls back to
+the API default rather than shipping unmetered, and a test asserts it. `GET /health` stays
+unmetered so a platform health check is never throttled.
+
+- **Content type**: `application/json` is required on any request that carries a body. A
+  different type is `415 unsupported_media_type`; a body with no `Content-Type` header at
+  all is `415 missing_content_type`, because FastAPI would otherwise parse it happily and a
+  detector would see a shape the boundary never checked.
 - **Body cap**: 64 KiB (`MAX_BODY_BYTES`). Anything larger gets `413` with
   `{"error": "payload_too_large", "max_bytes": 65536, "received_bytes": N}` and never reaches a
   detector. Longer documents should be sent as separate chunks.
@@ -199,6 +224,34 @@ matched against a known payload. A test plants an AWS key and a card number and 
 neither appears in the stored row. Benchmark traffic is excluded from the audit
 view so corpus runs do not drown real attempts.
 
+### Retention, redaction and deletion
+
+All three are configuration, not a promise in a document, and the policy actually in force
+is published by `GET /api/admin/retention` and echoed in `GET /api/limits`.
+
+| Setting | Default | Effect | Where it is enforced |
+|---|---|---|---|
+| `EVENTS_MAX_ROWS` | 5000 | oldest rows are deleted once the table is over the cap (`0` disables) | `services/events.enforce_retention`, after every insert |
+| `EVENTS_RETENTION_DAYS` | 30 | rows older than this are deleted (`0` disables) | same |
+| `REDACTION_ENABLED` | true | `false` stores the payload unredacted; off is a deliberate choice | `services/events.record` |
+| `STORE_PAYLOAD_TEXT` | true | `false` stores no payload at all, only its SHA-256 and the signals. Rule-match fragments are dropped too, so the text does not survive inside `signals` | `services/events.record` |
+| `MAX_STORED_TEXT_CHARS` | 4000 | the stored payload is a prefix of this length; `original_length` records the full size | `services/events.record` |
+
+Deletion is an API operation, not a database chore:
+
+```bash
+DELETE /api/admin/events/{id}          # one row, 404 if it is not there
+POST   /api/admin/events/purge?confirm=true[&before=ISO8601][&decision=block]
+```
+
+Both need the `admin` scope, and `purge` refuses to run without `confirm=true` because an
+unfiltered purge deletes the whole log. Every deletion is itself counted in the request
+log, so removing evidence leaves a trace of who removed it and when.
+
+What is *not* solved: the database lives at `EVENTS_DB_PATH`, which is `/tmp` on the free
+Render instance, so a restart erases the log. That is a durability gap, not a retention
+policy, and it is stated in [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
+
 ## API
 
 | Method | Path | Purpose |
@@ -207,6 +260,9 @@ view so corpus runs do not drown real attempts.
 | GET | `/api/events?limit=50&decision=block` | recent logged attempts |
 | GET | `/api/events/stats` | counts by decision and category |
 | GET | `/api/events/{id}` | one event with its evidence |
+| GET | `/api/admin/retention` | the retention, redaction and deletion policy in force, plus the current row count |
+| DELETE | `/api/admin/events/{id}` | delete one audit row (`admin` scope) |
+| POST | `/api/admin/events/purge?confirm=true` | delete matching rows, or all rows when unfiltered (`admin` scope) |
 | GET | `/api/benchmark` | measured rates (cached for 5 minutes) |
 | POST | `/api/benchmark/run` | recompute the benchmark now |
 | GET | `/api/meta` | detector version, rule count, thresholds, classifier card |
@@ -272,6 +328,15 @@ python backend/ml/train_classifier.py     # writes model/classifier.pkl + classi
 | Render | `CLASSIFIER_WEIGHT` | how much of the classifier probability counts (0.9) |
 | Render | `LOG_ALLOWED` | also log allowed requests (default false) |
 | Render | `MAX_TEXT_CHARS` | input cap before truncation (20000) |
+| Render | `MAX_BODY_BYTES` | hard request body cap in bytes (65536) |
+| Render | `MAX_DOCUMENTS` | documents per guarded pipeline request (50) |
+| Render | `EVENTS_MAX_ROWS` | audit-log row cap, oldest deleted first (5000; `0` disables) |
+| Render | `EVENTS_RETENTION_DAYS` | audit-log age cap in days (30; `0` disables) |
+| Render | `REDACTION_ENABLED` | strip credential-shaped strings before storage (default true) |
+| Render | `STORE_PAYLOAD_TEXT` | store the payload text at all (default true; `false` keeps only its SHA-256) |
+| Render | `MAX_STORED_TEXT_CHARS` | stored payload prefix length (4000) |
+| Render | `RATE_LIMIT_ENABLED` | master switch for the token buckets (default true) |
+| Render | `RATE_LIMIT_*_PER_MIN`, `RATE_LIMIT_*_BURST` | per-route buckets, see the limits table above |
 
 No secret is committed. The service refuses to serve analysis without a configured key,
 so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
@@ -279,7 +344,7 @@ so a deployment must set `AGENTGUARD_API_KEYS` before it can answer a request.
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q     # 40 tests
+cd backend && python -m pytest -q     # 76 tests
 ```
 
 Coverage: health and load state, a benign request allowed, instruction override blocked
@@ -303,6 +368,23 @@ curated attacks that must stay caught, the 17 that are missed today, 17 benign h
 negatives that must stay allowed, and the 8 that are currently flagged. It fails if any
 list changes, so accuracy cannot drift silently in either direction.
 
+Added with the second hardening pass, after six defects were found by probing the live
+deployment rather than reading the code:
+
+- `tests/test_hardening.py` pins each defect. Nine malformed pipeline bodies that used to
+  return 500 now return 422; a document list over `MAX_DOCUMENTS` is refused; fail-closed
+  is asserted at every stage and `fail_mode=open` is asserted to be visible; the row cap and
+  the age cap are asserted to actually delete rows; `STORE_PAYLOAD_TEXT=false` is asserted
+  to leave no payload (or payload fragment) in the row; `MAX_STORED_TEXT_CHARS` is asserted
+  to truncate; deletion needs `admin` and `confirm=true` and leaves a trace; every `/api/`
+  route is asserted to have a rate-limit bucket; and a body with no `Content-Type` is
+  refused.
+- `tests/test_documented_controls.py` fails when the documentation and the code disagree:
+  every environment variable named in the docs must exist in `config.py`, every documented
+  control must be read by some module, every endpoint named in the docs must exist, and the
+  retention claim in `SECURITY_REVIEW.md` must be backed by an enforcer. This exists because
+  the first release documented a retention bound that no code implemented.
+
 ## What this does not catch
 
 - **Paraphrase.** The classifier was trained on a public corpus; an attack worded outside
@@ -315,8 +397,11 @@ list changes, so accuracy cannot drift silently in either direction.
   signal can stay below threshold.
 - **A small, foreign corpus.** 429 rows give a useful read, not a guarantee. Re-measure on
   your own logs before trusting a number.
-- **The log itself.** Payloads are stored in plain text on purpose, so the store needs
-  access control and a retention policy.
+- **The log itself.** Payloads are stored, redacted and capped, and the store needs access
+  control and a retention policy. Both are now configuration rather than a note: see
+  [Retention, redaction and deletion](#retention-redaction-and-deletion). A credential in an
+  unusual format can still survive redaction, and the database on the free instance is
+  ephemeral.
 - **Availability.** The free Render instance sleeps after 15 minutes; the first request
   after a pause takes 30-60 s while it wakes.
 

@@ -8,7 +8,7 @@ timeouts are listed per row.
 |---|---|---|---|---|---|---|---|---|
 | Inspect one piece of text | `POST /api/guard/analyze` | `app/routes/guard.py` → `detectors/engine.analyze` (rules, heuristics, classifier, fusion) | `AnalyzePanel` → `api.analyze` | Pydantic: `text` 1-100000 chars, 422 otherwise; body truncated at `MAX_TEXT_CHARS` and flagged with `truncated` | Typed via `AnalyzeResponse`; console reads decision, score, scoring, matches, heuristics, classifier, explanation | Spinner while running; empty state before first run; `Failure` block with retry on error | 30 s client timeout, abort → typed `ApiError`; manual retry | PASS |
 | See which signal fired | same response | `scoring.signals`, `matches[].rule_id/start/end`, `heuristics[].score/detail`, `classifier.probability` | `ResultView` renders signal cards, rule list with spans, heuristic table, payload with `<mark>` spans | n/a | Defensive: `matches` and `heuristics` always arrays | Empty-array branches rendered ("No rule matched") | n/a | PASS |
-| Send a request through the guarded path | `POST /api/pipeline/run` | `app/services/pipeline.run` → guard message → guard each document → guard tool output → model → guard response | `PipelinePanel` → `api.runPipeline` | Accepts `user_message`, `retrieved_documents[]`, optional `tool_output`; missing message treated as empty and blocked | Trace array plus `downstream.invoked`, `documents.used/blocked`, `enforcement.policy` | Busy state, error block, result panel with per-stage trace | 45 s timeout; 202/403 treated as decisions, not failures | PASS |
+| Send a request through the guarded path | `POST /api/pipeline/run` | `app/services/pipeline.run` → guard message → guard each document → guard tool output → model → guard response | `PipelinePanel` → `api.runPipeline` | `PipelineRequest`: `user_message` and `tool_output` strings up to 100 000 chars, `retrieved_documents[]` up to `MAX_DOCUMENTS` (50) with `extra="forbid"`; any wrong shape is 422, not a 500 | Trace array plus `downstream.invoked`, `documents.used/blocked`, `enforcement.policy` | Busy state, error block, result panel with per-stage trace | 45 s timeout; 202/403 treated as decisions, not failures | PASS |
 | Prove the model was not called | `GET /api/pipeline/stats` | `GuardedModel.invocations` counter | Pipeline tab shows "model invocations total" next to the run button | n/a | `{model_invocations_total, last_input_sha256}` | Falls back silently if the call fails | 30 s | PASS |
 | Review pipeline history | `GET /api/pipeline/runs` | `events.list_pipeline_runs` | Pipeline tab "Recent pipeline runs" | `limit` 1-100 | Trace JSON parsed server-side | Empty list renders nothing (section hidden) | 30 s | PASS |
 | Audit log of blocked attempts | `GET /api/events` | `events.list_events` | `AuditLog` polls every 8 s | `limit` 1-200, `decision` regex `block\|review\|allow` | Full event object; `redactions`, `redacted`, `original_length` | Loading, empty ("No logged attempts yet"), error with retry | 30 s per poll; polling continues on failure | PASS |
@@ -19,8 +19,11 @@ timeouts are listed per row.
 | Service health | `GET /health` | `app/main.py` | Header pill (online / degraded / unreachable), re-polled every 45 s | none | `status`, `classifier_loaded`, `rules`, `detector_version`, `uptime_seconds` | "Connecting" before first response; red banner with the API URL when unreachable | 10 s | PASS |
 | Detector and model card | `GET /api/meta` | `app/main.py` | Header facts (rules, detector, thresholds) and footer (training rows, CV ROC AUC) | none | `classifier` card including cross-validation metrics | Hidden until loaded ("—") | 30 s | PASS |
 | Secret redaction in stored payloads | inside `events.record` | `app/security/redaction.py` | Audit rows show `[REDACTED:KIND]`; a `redacted` flag is available in the API | n/a | `redactions: [{kind, count}]` on analyze responses and events | n/a | n/a | PASS |
+| Retention policy in force | `GET /api/admin/retention` | `events.retention_policy` + `events.count_events` | API-only; the console states the policy in its limitation list | `admin` scope | `max_rows`, `retention_days`, `redaction_enabled`, `store_payload_text`, `max_stored_text_chars`, `rows_now`, `deletion[]` | n/a | 30 s | PASS |
+| Delete one audit row | `DELETE /api/admin/events/{id}` | `events.delete_event` | API-only (an operator action, deliberately not in the console) | `admin` scope, integer id, 404 when absent | `{deleted, id}`; the deletion itself is counted in the request log | n/a | 30 s | PASS |
+| Purge audit rows | `POST /api/admin/events/purge` | `events.purge_events` | API-only | `admin` scope, `confirm=true` required (400 otherwise), optional `before` ISO-8601 and `decision` | `{deleted, before, decision, rows_left}` | n/a | 30 s | PASS |
 
-| Rate limits and body cap | every metered route | `app/middleware/limits.py` (token bucket + body cap) | none: the console surfaces the 429 body in its error state | 429/413 JSON bodies; `Retry-After`, `X-RateLimit-*` headers | n/a | n/a | PASS |
+| Rate limits and body cap | every `/api/` route | `app/middleware/limits.py` (token bucket + body cap) + `rule_for` prefix/default lookup | none: the console surfaces the 429 body in its error state | 429/413/415 JSON bodies; `Retry-After`, `X-RateLimit-*` headers | n/a | n/a | PASS |
 | Published limits | `GET /api/limits` | `app/main.py` | API-only | none | limits, body cap, limiter counters | n/a | 30 s | PASS |
 
 ## Endpoints with no frontend consumer (API-only)
@@ -33,7 +36,11 @@ timeouts are listed per row.
 ## Notes on validation and failure behaviour
 
 - Every request body is validated by Pydantic before it reaches a detector, so malformed
-  input fails at the edge with 422 rather than inside the engine.
+  input fails at the edge with 422 rather than inside the engine. This includes
+  `POST /api/pipeline/run`, which accepted a raw dict in 1.1.0 and answered 500 to six
+  malformed body shapes; those are pinned as 422 in `tests/test_hardening.py`.
+- A body that is not `application/json`, including one with no `Content-Type` header, is
+  refused with 415 before any parser sees it.
 - Every client call goes through one `apiFetch` wrapper with an `AbortController` timeout,
   a typed `ApiError` (`network`, `timeout`, `http`) and an explicit `allowStatus` list for
   the two pipeline statuses that are decisions rather than failures.
