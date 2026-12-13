@@ -10,20 +10,37 @@
 | Health | https://agentguard-api-jokv.onrender.com/health | Render health check path |
 | Repository | https://github.com/Soumyadeep143/agentguard-guardrails | GitHub, branch `main` |
 
-## Console deployment state (2026-12-14, 02:10 IST)
+## Console deployment state and the real cause (2026-12-14, 02:15 IST)
 
-The console stopped auto-deploying after `d1d8dd1`. Thirteen pushes produced no Vercel
-deployment record of any kind, while Render redeployed from the same pushes every time.
+The console stopped deploying after `d1d8dd1`. Thirteen pushes produced no Vercel deployment
+record of any kind, while Render redeployed from the same pushes every time.
 
-At 2026-12-13T19:45:50Z a deployment finally appeared for `8650e48`, the first push after the
-Vercel GitHub App connection was restored. The next push, `2373069` (the 320px overflow fix),
-produced **no deployment record at all**: not queued, not building, not errored.
+**Cause, verified: the Vercel account is build-rate-limited.** The push webhook fires and
+Vercel receives every push; it refuses to start a build, and a refused build creates no
+deployment record at all, which is why the deployment list looked like a broken link. The
+commit status on each pushed SHA says so:
 
-| Commit | Pushed (IST) | Vercel deployment | Live console |
-|---|---|---|---|
-| `d1d8dd1` | 13 Dec, earlier | 2026-12-13T14:48:04Z, READY | was live until 19:45Z |
-| `8650e48` | 14 Dec 01:15 | 2026-12-13T19:45:50Z, READY | **live now**, bundle `main.20e9b73d.js` |
-| `2373069` | 14 Dec 01:18 | none | not shipped |
+```
+GET /repos/Soumyadeep143/agentguard-guardrails/commits/2373069/status
+  context: Vercel | state: failure
+  description: Deployment rate limited - retry in 24 hours.
+  target_url: https://vercel.com/soumyadeep143s-projects?upgradeToPro=build-rate-limit
+
+GET /repos/Soumyadeep143/agentguard-guardrails/commits/8650e48/status
+  context: Vercel | state: success
+  description: Deployment has completed
+  target_url: https://vercel.com/soumyadeep143s-projects/agentguard-console/Gynkqj7rtGG9WHh8VwEzAkPAu85U
+```
+
+So the GitHub App grant and the webhooks were never the problem. One build got through in a
+free slot (`8650e48`), and the pushes after it were refused.
+
+| Commit | Pushed (IST) | Vercel commit status | Deployment | Live console |
+|---|---|---|---|---|
+| `d1d8dd1` | 13 Dec, earlier | success | 2026-12-13T14:48:04Z, READY | was live until 19:45Z |
+| `8650e48` | 14 Dec 01:15 | success, "Deployment has completed" | 2026-12-13T19:45:50Z, READY | **live now**, bundle `main.20e9b73d.js` |
+| `2373069` | 14 Dec 01:18 | failure, "Deployment rate limited - retry in 24 hours." | none | not shipped |
+| `e7389fd` | 14 Dec 02:10 | failure, "Deployment rate limited - retry in 24 hours." | none | not shipped |
 
 Verified against the live console after `8650e48` went out, at 1440x900 and 320x568 with the
 benchmark tables loaded: API online, detector `agentguard-1.2.0`, 85.1% blocked or held, 64.1%
@@ -35,10 +52,14 @@ viewport), which is the expected result: `8650e48` predates the CSS fix. The sam
 from `2373069` measures 320 on 320 locally. That pairing is the evidence that the fix is
 correct and simply has not shipped.
 
-What this means: the console is one commit behind `main`, and that commit is a responsive fix.
-A redeploy of `main` closes it. The pattern to watch is that the first push after a
-restoration deployed and the second did not, which is not the behaviour of a healthy
-push-triggered pipeline.
+**Operational lesson: the deployment list is not a health check; the commit status on the
+pushed SHA is.** An empty deployment list is consistent with a refused build, and a refused
+build is invisible everywhere except that status. Check
+`GET /repos/{owner}/{repo}/commits/{sha}/status` after a push that should have deployed.
+
+Pushing real commits is still the right move: a refused build costs nothing and the limit
+frees slots occasionally, as `8650e48` shows. Do not manufacture empty commits to fish for
+slots, and do not re-push the same commit.
 
 ## How deploys happen
 
