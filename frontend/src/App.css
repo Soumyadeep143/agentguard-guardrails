@@ -405,3 +405,6 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+.policy-line { margin: 6px 0 2px; font-size: 11px; color: var(--muted); }
+.policy-line strong { color: var(--text); font-weight: 600; }

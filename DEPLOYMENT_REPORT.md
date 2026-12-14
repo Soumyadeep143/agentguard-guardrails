@@ -73,31 +73,62 @@ Pushing real commits is still the right move: a refused build costs nothing and 
 frees slots occasionally, as `8650e48` shows. Do not manufacture empty commits to fish for
 slots, and do not re-push the same commit.
 
-## Vercel packaging: no function, no filePathMap (2026-12-14)
+## Deployment artifact check (2026-12-14)
 
-The console is a **static build with no serverless function**, so the cross-project concern
-about `filePathMap` packaging repository files into a function does not apply here. Evidence,
-rather than assumption:
+`scripts/check_deployment_artifact.py` reads the built console and fails on a
+credential-shaped **value**. A filename convention is a hope; a pattern match on the value is a
+control.
 
-| Check | Result |
-|---|---|
-| Deployment record (`GET /v13/deployments/{uid}`) | framework `create-react-app`, `builds: 0`, **no `filePathMap` key anywhere in the deployment object** |
-| `frontend/vercel.json` | only `buildCommand`, `outputDirectory`, `rewrites` and `headers`; no `functions`, no `builds` |
-| An `api/` directory at the repository root or under `frontend/` | none |
-| Where the API runs | Render (`render.yaml`), not Vercel |
+This project is a **static build with no serverless function**, so there is no `filePathMap`
+and no function package for a source file to be swept into. That is confirmed by numbers
+rather than by assertion, and the check also covers the risk that does apply here: CRA inlines
+every `REACT_APP_*` variable into the bundle, so a secret in one is compiled into a file the
+browser downloads and no packaging rule can help.
 
-So there is no function package to bloat and no source file that can be swept into one.
+Result against the shipped artifact:
 
-A root `.vercelignore` was added anyway, as prophylaxis rather than as a fix: it excludes env
-files of every shape (`!.env.example` kept), `backend/`, `sdk/`, `examples/`, caches,
-`node_modules`, `frontend/build/`, local databases and logs. If a function is ever added, the
-exclusion list is already correct, and until then it keeps an upload to the console rather
-than the whole repository.
+```
+$ python scripts/check_deployment_artifact.py --artifact-dir frontend/build \
+    --allow-public-value ag_live_... --plant
+artifact: frontend/build
+files in artifact: 8
+functions directory: no
+filePathMap entries: 0
+env-shaped files in artifact: 0 []
+credential-shaped findings: 0
+tracked env files in the repository: 0 []
+build-time-public variables: 1 ['REACT_APP_API_BASE_URL']
+  of those, secret-shaped: 0 []
+negative control: planted 9, reported 9, missed []
+PASS
+```
 
-I could not re-run `vercel build --prod` to compare file counts: the CLI is not installed here
-and linking the project would need the project link rather than the read-only checks above. The
-deployment record and the config are the authoritative evidence for "no function", and they
-agree.
+What each line means:
+
+| Line | Why it matters |
+| --- | --- |
+| 8 files, no `functions` directory, 0 `filePathMap` entries | static-only: there is nothing to package a source file into |
+| 0 env-shaped files in the artifact | no `.env` of any shape reaches the shipped output |
+| 0 tracked env files in the repository | `.env.example` templates only; nothing secret is under version control |
+| 1 build-time-public variable, 0 secret-shaped | the only `REACT_APP_*` name in play is the API base URL |
+| 0 credential-shaped findings | Google, OpenAI, Anthropic, GitHub, AWS, Slack, Stripe, JWT, private-key, Postgres-URI and Vercel-OIDC patterns, scanned over every shipped byte |
+| negative control 9 of 9 reported | the scan is proved to fail: nine realistic keys planted into a copy, all nine reported by pattern name |
+
+The console's own scoped key **is** in the bundle, because a static site cannot keep a secret.
+It is allowlisted explicitly by value (`--allow-public-value`) rather than by pattern, so an
+operator key of the same shape is still a finding. Running the same command without the
+allowlist fails on exactly one line: `AGENTGUARD_KEY in static/js/main.f7b8da83.js`. That is
+the control working in both directions.
+
+`backend/tests/test_artifact_scanner.py` (20 tests) pins the controls: every pattern matches a
+realistic key of its provider, a template line is skipped, a real key 25 characters after the
+word "example" is still reported, the script exits 1 on planted keys and 0 on a clean artifact,
+and a tracked non-template env file fails the scan.
+
+One correction to the earlier packaging note in this file: `vercel build --prod` does **not**
+apply `.vercelignore` (the CLI applies it at upload, not at build), so a shrinking mapped-file
+count would have measured something that did not happen. The `.vercelignore` stays because it
+narrows what is uploaded; the evidence above replaces the count.
 
 ## How deploys happen
 

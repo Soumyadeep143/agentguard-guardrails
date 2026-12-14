@@ -24,8 +24,18 @@ Notes behind the row, so it cannot be read as better than it is:
   oversight.
 - **P2 PARTIAL.** Adversarial suite and policy version comparison are done. The rest is
   listed below with a reason each.
-- **Deployment BLOCKED** on the Vercel account's build rate limit, not on the code. The API
-  is live and current; the console is one commit behind `main`. See `DEPLOYMENT_REPORT.md`.
+- **Console deployment PARTIAL.** The API is live at `1.2.0`. The console deployed at
+  `d8de5c6` and was verified live. Everything since then - component tests, two audit-view
+  fixes, the policy line under the verdict, `.vercelignore`, the artifact scanner - is
+  committed locally and **not deployed**, because the Vercel account hit its build rate limit
+  (`api-deployments-free-per-day`, 100 per 24h; commit status `8650e48` and `2373069` both
+  report `upgradeToPro=build-rate-limit`). No code defect is involved. The console is one
+  release behind, and the readiness row below describes what is in the repository, not only
+  what is serving.
+- **The shipped bundle is checked for credentials**, not assumed clean:
+  `scripts/check_deployment_artifact.py` reports 0 credential-shaped values across 8 files,
+  0 `filePathMap` entries, 0 env-shaped files, and 9 of 9 planted keys on the negative
+  control. `backend/tests/test_artifact_scanner.py` pins it.
 
 ## P0 - a guardrail that holds up to review: VERIFIED
 
@@ -118,7 +128,8 @@ policy that produced its thresholds is half a record now that policies exist.
 
 ## Operational follow-ups
 
-1. Console deploy: blocked on the Vercel account build rate limit. The commit status on the
-   pushed SHA is the health check; the deployment list is not.
+1. Console deploy of the current local batch: waits on the Vercel account build rate limit
+   clearing, or on the user opening a push window. The commit status on the pushed SHA is the
+   health check; the deployment list is not.
 2. Shared rate-limit state if more than one instance ever runs (Redis or similar).
 3. Client IP resolution that does not trust a spoofable `X-Forwarded-For` chain.

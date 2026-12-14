@@ -80,6 +80,7 @@ Each one corresponds to a defect that was live in the 1.1.0 deployment.
 | every endpoint named in the docs exists | `test_every_documented_endpoint_exists` |
 | the retention claim is backed by an enforcer | `test_retention_claim_matches_the_code` |
 | the console still tells the truth about storage | `test_the_console_limitations_still_match_the_storage_policy` |
+| the shipped bundle carries no credential | `test_artifact_scanner.py`, and the scan is proved to fail on planted keys |
 
 The endpoint check reads the route table from the OpenAPI document rather than
 `app.routes`, because this FastAPI version keeps included routers as `_IncludedRouter`
@@ -113,24 +114,58 @@ $ cd frontend && npm ci --no-audit --no-fund
 added 1287 packages in 14s
 $ REACT_APP_API_BASE_URL=https://agentguard-api-jokv.onrender.com npm run build
 Compiled successfully.
-main.20e9b73d.js   170 kB raw, 53 kB gzipped
+main.f7b8da83.js   174,718 B raw, 54,037 B gzipped
+main.6b619937.css   20,291 B
 ```
 
 `npm ci` was **broken before this pass**: `package-lock.json` pinned typescript 7.0.2
 against a 4.9.5 requirement, so a clean install failed with `EUSAGE`. The lockfile is
 regenerated and `npm ci` now succeeds, which is what makes the build reproducible.
 
+## Deployment artifact check
+
+`scripts/check_deployment_artifact.py` inspects the built console and fails on a
+credential-shaped value. Against the artifact above:
+
+| Check | Result |
+| --- | --- |
+| files in artifact | 8 |
+| `functions` directory | none (static build, nothing to package a source file into) |
+| `filePathMap` entries | 0 |
+| env-shaped files in the artifact | 0 |
+| tracked env files in the repository | 0 |
+| `REACT_APP_*` variables inlined into the bundle | 1, `REACT_APP_API_BASE_URL`, not secret-shaped |
+| credential-shaped values (Google, OpenAI, Anthropic, GitHub, AWS, Slack, Stripe, JWT, private key, Postgres URI, Vercel OIDC) | 0 |
+| negative control: 9 realistic keys planted into a copy | 9 reported, 0 missed |
+
+The console's own scoped key is in the bundle by design, because a static site cannot hold a
+secret; it is allowlisted by exact value, so an operator key of the same shape is still a
+finding. Without the allowlist the same command fails on one line,
+`AGENTGUARD_KEY in static/js/main.f7b8da83.js`. `backend/tests/test_artifact_scanner.py`
+(20 tests) pins all of the above, including that a real key 25 characters after the word
+"example" is still reported.
+
 ## Responsive harness
 
-The harness in `frontend/scripts/responsive.js` needs `puppeteer-core` and a local Chrome
-binary, neither of which is available in this environment. The 48-viewport result in
-`RESPONSIVE_TEST_REPORT.md` is from the previous pass and was not re-run here.
+`frontend/scripts/responsive.js` needs `puppeteer-core` and a Chrome binary, which this
+environment has, so the full 48-viewport pass was re-run against the current build served
+locally on the API's allowed origin:
 
-What changed in the console in this pass is one string in `frontend/src/constants.js`: the
-seventh limitation now describes the real storage policy. It is text inside a list that
-already wraps, and it was checked in the browser at 320×568 and 1920×1080 after the deploy
-(screenshot evidence in `RESPONSIVE_TEST_REPORT.md`). Everything else in the console is
-untouched.
+```
+48 viewports (12 widths 320-1920 x 4 heights), 4 tabs each
+horizontalOverflow: false on all 48
+offenders: 0
+console errors: 0
+```
+
+Artifacts in `/downloads/ag-vp-final/` (`results.json` plus 16 tab screenshots). The 320px
+defect found in the previous pass stays fixed: 320x568 is clean on every tab.
+
+## Live deployment checks
+
+See `DEPLOYMENT_REPORT.md` for the release record: the commit deployed, the rules and model
+versions the deployed API reports, the malformed-body probes that used to return 500, and
+the rate-limit headers that were missing.
 
 ## Live deployment checks
 

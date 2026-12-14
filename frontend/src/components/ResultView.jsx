@@ -39,6 +39,15 @@ export default function ResultView({ result, text }) {
         </div>
       </div>
 
+      {result.policy ? (
+        <p className="policy-line">
+          Decided under policy <strong>{result.policy}</strong>
+          {result.policy_source ? ` (${result.policy_source})` : ""}
+          {result.policy_version ? ` · version ${result.policy_version}` : ""}
+          {" · "}block at {result.thresholds.block}, review at {result.thresholds.review}
+        </p>
+      ) : null}
+
       <div className="meter" aria-hidden="true">
         <span
           className={`meter__fill meter__fill--${result.decision}`}
@@ -49,14 +58,6 @@ export default function ResultView({ result, text }) {
       </div>
       <p className="explain">{result.explanation}</p>
 
-      {result.policy ? (
-        <p className="muted policy-line">
-          policy <strong>{result.policy}</strong>
-          {result.policy_source ? ` (${result.policy_source})` : ""}
-          {result.policy_version ? ` · version ${result.policy_version}` : ""}
-          {" · "}block ≥ {result.thresholds.block}, review ≥ {result.thresholds.review}
-        </p>
-      ) : null}
 
       <div className="signal-grid">
         <SignalCard name="Rules" score={signals.rules.score} detail={`${signals.rules.matches} match(es)`} weight={1} />
