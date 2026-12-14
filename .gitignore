@@ -4,7 +4,18 @@ __pycache__/
 venv/
 node_modules/
 /frontend/build/
+# Local env files, in every shape. Only the committed templates are allowed through.
+.env
+.env.*
+!.env.example
+!**/.env.example
 /frontend/.env.local
+
+# Vercel CLI output. `vercel link` writes .env.local at the root with a VERCEL_OIDC_TOKEN,
+# and `vercel pull` writes .vercel/.env.production.local; `vercel build` writes .vercel/output.
+# None of it is source, all of it can carry a token, and a `git add -A` would sweep it in.
+.vercel/
+.vercel
 data/events.db
 data/*.db
 *.db
