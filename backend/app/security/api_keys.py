@@ -61,27 +61,28 @@ class ApiKey:
     metadata: Dict[str, str] = field(default_factory=dict)
 
     def allows(self, path: str) -> bool:
+        """Whether this key may call `path`.
+
+        The path's required scope is resolved once, by the same function the auth
+        middleware uses, and the key must hold that scope. Asking the path rather than
+        scanning the key's own path list is what stops a wider entry from granting a
+        narrower route: `/api/events` must not imply `/api/events/export`, and
+        `/api/benchmark` must not imply `/api/benchmark/run`.
+        """
         if self.revoked:
             return False
         if path == "/api/auth/whoami":
             return True  # any valid key may ask who it is
         if "*" in self.scopes:
             return True
-        # Checked before the prefix rules, because `/api/events` would otherwise grant
-        # `/api/events/export` by prefix and the admin-only rule would never apply.
-        if path in ADMIN_ONLY_PATHS:
-            return "admin" in self.scopes
-        for scope in self.scopes:
-            paths = SCOPES.get(scope, set())
-            if "*" in paths:
-                return True
-            if path in paths:
-                return True
-            # Allow a prefix match for paths with a trailing id, e.g. /api/events/12.
-            for candidate in paths:
-                if path.startswith(candidate + "/"):
-                    return True
-        return False
+        if "admin" in self.scopes:
+            return True
+        required = resolve_scope(path)
+        if required is None:
+            # Public paths never reach here; an unmapped protected path is not granted by
+            # holding some unrelated scope.
+            return False
+        return required in self.scopes
 
 
 def hash_key(raw: str) -> str:
@@ -157,17 +158,22 @@ ADMIN_ONLY_PATHS = {"/api/events/export"}
 
 
 def resolve_scope(path: str) -> Optional[str]:
-    """The scope a path requires, or None when it is public/unmapped."""
+    """The scope a path requires, or None when it is public/unmapped.
+
+    Exact matches are resolved before prefix rules, and prefix rules are applied longest
+    first. Without that ordering a wider rule shadows a narrower one: `/api/benchmark`
+    (read) would grant `/api/benchmark/run` (a full re-scoring) by prefix, and the
+    `benchmark_run` scope would never be consulted.
+    """
     if path in PUBLIC_PATHS:
         return None
     if path in ADMIN_ONLY_PATHS or path.startswith("/api/admin/"):
         return "admin"
-    for scope, paths in SCOPES.items():
-        if path in paths:
+    if path in EXACT_SCOPE:
+        return EXACT_SCOPE[path]
+    for prefix, scope in PREFIX_SCOPE:
+        if path.startswith(prefix):
             return scope
-        for candidate in paths:
-            if candidate != "*" and path.startswith(candidate + "/"):
-                return scope
     return None
 
 
@@ -179,6 +185,34 @@ def extract_key(headers: Dict[str, str]) -> Optional[str]:
     if authorization.lower().startswith("bearer "):
         return authorization[7:].strip()
     return None
+
+
+def _exact_scope_map() -> Dict[str, str]:
+    """path -> scope for exact entries. Built once; `admin` is excluded because it is a wildcard."""
+    exact: Dict[str, str] = {}
+    for scope, paths in SCOPES.items():
+        if scope == "admin":
+            continue
+        for path in paths:
+            if path != "*":
+                exact.setdefault(path, scope)
+    return exact
+
+
+def _prefix_scope_rules() -> List[Tuple[str, str]]:
+    """(prefix, scope) pairs, longest prefix first, so a narrower rule is never shadowed."""
+    pairs: List[Tuple[str, str]] = []
+    for scope, paths in SCOPES.items():
+        if scope == "admin":
+            continue
+        for path in paths:
+            if path != "*":
+                pairs.append((path + "/", scope))
+    return sorted(pairs, key=lambda pair: -len(pair[0]))
+
+
+EXACT_SCOPE = _exact_scope_map()
+PREFIX_SCOPE = _prefix_scope_rules()
 
 
 def visible_labels(api_key: Optional[Dict[str, object]]) -> Optional[Set[str]]:

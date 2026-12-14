@@ -20,6 +20,7 @@ can enforce.
 | Unknown or revoked key rejected | constant-time compare over configured digests | `test_an_unknown_key_is_rejected` |
 | Keys stored as digests only | SHA-256 in `AGENTGUARD_API_KEYS`; the plaintext is printed once by `scripts/manage_keys.py` | `test_versions_are_published` asserts no digest appears in `/api/meta` |
 | Scoped keys | `analyze`, `pipeline`, `events`, `benchmark`, `benchmark_run`, `admin` | `test_admin_scope_can_run_the_benchmark`; a key without a scope gets 403 `insufficient_scope` |
+| A scope grants only its own routes | the required scope is resolved from the path, exact match first and prefixes longest first, so `/api/benchmark` cannot grant `/api/benchmark/run` and `/api/events` cannot grant `/api/events/export` | `test_a_read_scope_does_not_grant_the_write_route_beside_it`, `test_every_route_resolves_to_exactly_one_scope_and_the_documented_one` |
 | Public surface is minimal | `/`, `/health`, `/docs`, `/openapi.json`, `/api/limits` | `test_public_paths_stay_open` |
 | A request is attributable | `/api/auth/whoami` returns label and scopes; the request log records the label | `test_whoami_reports_the_key` |
 | No silent open mode | `AUTH_MODE=required` by default; `disabled` must be set deliberately and shows on `/health` | `test_versions_are_published` |

@@ -203,3 +203,64 @@ def test_the_bucket_key_is_a_digest_not_the_key():
     bucket = client_key(scope)
     assert DEMO_KEY not in bucket
     assert bucket.split("@")[0] == hashlib.sha256(DEMO_KEY.encode()).hexdigest()[:12]
+
+
+# ------------------------------------------------ no prefix shadows a narrower scope
+
+
+def test_a_read_scope_does_not_grant_the_write_route_beside_it():
+    """`benchmark` is a GET of a cached result. `benchmark_run` re-scores the corpus.
+
+    `/api/benchmark` used to grant `/api/benchmark/run` by prefix, so the `benchmark_run`
+    scope was never consulted and a read-only key could start a full run.
+    """
+    from app.security.api_keys import resolve_scope
+
+    assert resolve_scope("/api/benchmark") == "benchmark"
+    assert resolve_scope("/api/benchmark/run") == "benchmark_run"
+    assert resolve_scope("/api/events") == "events"
+    assert resolve_scope("/api/events/export") == "admin"
+    assert resolve_scope("/api/events/12") == "events"
+    assert resolve_scope("/api/admin/retention") == "admin"
+
+
+def test_every_route_resolves_to_exactly_one_scope_and_the_documented_one():
+    """No route may be reachable through a scope other than the one the docs name."""
+    from app.security.api_keys import resolve_scope
+
+    expected = {
+        ("POST", "/api/guard/analyze"): "analyze",
+        ("POST", "/api/pipeline/run"): "pipeline",
+        ("GET", "/api/pipeline/runs"): "events",
+        ("GET", "/api/events"): "events",
+        ("GET", "/api/events/{event_id}"): "events",
+        ("GET", "/api/events/export"): "admin",
+        ("GET", "/api/benchmark"): "benchmark",
+        ("POST", "/api/benchmark/run"): "benchmark_run",
+        ("GET", "/api/admin/retention"): "admin",
+        ("DELETE", "/api/admin/events/{event_id}"): "admin",
+    }
+    actual = {}
+    for path, operations in app.openapi().get("paths", {}).items():
+        if path in ("/", "/health", "/docs", "/redoc", "/openapi.json", "/api/limits", "/api/meta",
+                    "/api/rules", "/api/policies", "/api/auth/whoami"):
+            continue
+        for method in operations:
+            actual[(method.upper(), path)] = resolve_scope(path.replace("{event_id}", "1"))
+
+    for route, scope in expected.items():
+        assert actual.get(route) == scope, f"{route} resolves to {actual.get(route)!r}, documented as {scope!r}"
+    # Every remaining route resolves to something, so none is silently ungrantable.
+    unresolved = sorted(route for route, scope in actual.items() if scope is None)
+    assert not unresolved, f"routes with no scope: {unresolved}"
+
+
+def test_a_benchmark_read_key_cannot_start_a_run():
+    read_only = "ag_live_" + "5" * 40
+    from app.security.api_keys import ApiKey
+
+    app.state.key_store.add(
+        ApiKey(label="benchmark-read", scopes={"benchmark"}, digest=hashlib.sha256(read_only.encode()).hexdigest())
+    )
+    assert client_with(read_only).get("/api/benchmark").status_code == 200
+    assert client_with(read_only).post("/api/benchmark/run").status_code == 403

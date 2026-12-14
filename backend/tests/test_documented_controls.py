@@ -172,8 +172,8 @@ def test_the_export_claim_matches_the_code():
     assert "/api/events/export" in review and "admin-only" in review
     keys_source = (REPO / "backend" / "app" / "security" / "api_keys.py").read_text(encoding="utf-8")
     assert "ADMIN_ONLY_PATHS" in keys_source and '"/api/events/export"' in keys_source
-    # Checked before the prefix rules, or `/api/events` would grant it by prefix.
-    assert "if path in ADMIN_ONLY_PATHS:" in keys_source
+    # Resolved before the prefix rules, or `/api/events` would grant it by prefix.
+    assert "if path in ADMIN_ONLY_PATHS or path.startswith" in keys_source
 
 
 def test_the_partition_claim_matches_the_code():
