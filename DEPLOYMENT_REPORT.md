@@ -73,6 +73,32 @@ Pushing real commits is still the right move: a refused build costs nothing and 
 frees slots occasionally, as `8650e48` shows. Do not manufacture empty commits to fish for
 slots, and do not re-push the same commit.
 
+## Vercel packaging: no function, no filePathMap (2026-12-14)
+
+The console is a **static build with no serverless function**, so the cross-project concern
+about `filePathMap` packaging repository files into a function does not apply here. Evidence,
+rather than assumption:
+
+| Check | Result |
+|---|---|
+| Deployment record (`GET /v13/deployments/{uid}`) | framework `create-react-app`, `builds: 0`, **no `filePathMap` key anywhere in the deployment object** |
+| `frontend/vercel.json` | only `buildCommand`, `outputDirectory`, `rewrites` and `headers`; no `functions`, no `builds` |
+| An `api/` directory at the repository root or under `frontend/` | none |
+| Where the API runs | Render (`render.yaml`), not Vercel |
+
+So there is no function package to bloat and no source file that can be swept into one.
+
+A root `.vercelignore` was added anyway, as prophylaxis rather than as a fix: it excludes env
+files of every shape (`!.env.example` kept), `backend/`, `sdk/`, `examples/`, caches,
+`node_modules`, `frontend/build/`, local databases and logs. If a function is ever added, the
+exclusion list is already correct, and until then it keeps an upload to the console rather
+than the whole repository.
+
+I could not re-run `vercel build --prod` to compare file counts: the CLI is not installed here
+and linking the project would need the project link rather than the read-only checks above. The
+deployment record and the config are the authoritative evidence for "no function", and they
+agree.
+
 ## How deploys happen
 
 Both services are Git-linked to `main`. Pushing is the only deploy mechanism used; no

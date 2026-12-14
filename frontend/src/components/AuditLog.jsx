@@ -107,7 +107,9 @@ export default function AuditLog({ refreshToken }) {
                           <span className="tag">{match.category}</span>
                           <code>{match.rule_id}</code>
                           <span className="weight">w {match.weight.toFixed(2)}</span>
-                          <span className="match__text">“{match.match}”</span>
+                          <span className="match__text">
+                            {match.match ? `“${match.match}”` : "(payload text not stored)"}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -125,8 +127,11 @@ export default function AuditLog({ refreshToken }) {
                   ) : null}
                   {event.signals.classifier ? (
                     <p className="muted">
-                      classifier P(injection) = {event.signals.classifier.probability !== null ? event.signals.classifier.probability.toFixed(3) : "n/a"} ·
-                      model {event.signals.classifier.model_version}
+                      classifier P(injection) ={" "}
+                      {typeof event.signals.classifier.probability === "number"
+                        ? event.signals.classifier.probability.toFixed(3)
+                        : "n/a"}{" "}
+                      · model {event.signals.classifier.model_version || "unknown"}
                     </p>
                   ) : null}
                 </div>

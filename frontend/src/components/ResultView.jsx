@@ -49,13 +49,24 @@ export default function ResultView({ result, text }) {
       </div>
       <p className="explain">{result.explanation}</p>
 
+      {result.policy ? (
+        <p className="muted policy-line">
+          policy <strong>{result.policy}</strong>
+          {result.policy_source ? ` (${result.policy_source})` : ""}
+          {result.policy_version ? ` · version ${result.policy_version}` : ""}
+          {" · "}block ≥ {result.thresholds.block}, review ≥ {result.thresholds.review}
+        </p>
+      ) : null}
+
       <div className="signal-grid">
         <SignalCard name="Rules" score={signals.rules.score} detail={`${signals.rules.matches} match(es)`} weight={1} />
         <SignalCard name="Heuristics" score={signals.heuristics.score} detail={`${signals.heuristics.fired} fired`} weight={1} />
         <SignalCard
           name="Classifier"
           score={signals.classifier.score}
-          detail={`P(injection) ${signals.classifier.probability.toFixed(3)} × ${result.scoring.formula.includes("0.9") ? "0.9" : "1"}`}
+          detail={`P(injection) ${
+            typeof signals.classifier.probability === "number" ? signals.classifier.probability.toFixed(3) : "n/a"
+          } × ${result.scoring.formula.includes("0.9") ? "0.9" : "1"}`}
           weight={0.9}
         />
       </div>

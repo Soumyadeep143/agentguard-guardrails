@@ -84,20 +84,37 @@ Notes behind the row, so it cannot be read as better than it is:
 | Multi-tenancy now | The directive says choose the simplest secure design that meets the requirement. One tenant is that design; `SECURITY_REVIEW.md` states exactly what would need per-tenant scoping before offering it to several customers |
 | Durable audit storage | Needs a paid Render disk. Documented as a limit rather than worked around, because a fake durability claim is worse than an ephemeral store that says so |
 
-## Next test investment
+## Frontend component tests: DONE (10 tests)
 
-**Frontend component tests with React Testing Library** on the console's decision view, audit
-row expansion and pipeline trace. This is the one honest testing gap left: the console is
-covered by the 48-viewport responsive harness and by manual checks against the live API, and
-neither of those asserts what the component does with a given response. A component layer is
-the next test investment, and it does not replace the responsive evidence, which measures
-layout rather than behaviour.
+React Testing Library now covers the console's behaviour, which neither the 48-viewport harness
+nor the API tests can see. `frontend/src/__tests__/components.test.js`, run with
+`npm run test:ci`: **10 tests, 10 passed**.
 
-What it should cover first, in order of risk: `ResultView` rendering a block, a review and an
-allow from fixed payloads; `AuditLog` expanding a row whose stored text is empty
-(`STORE_PAYLOAD_TEXT=false`) without rendering "undefined"; `PipelinePanel` showing
-`downstream.invoked: false` as a decision rather than an error; and the offline banner
-appearing when the API is unreachable and disappearing when it returns.
+Covered, in the order of risk they were chosen for:
+
+| Test | What it pins |
+| --- | --- |
+| `ResultView` block / review / allow | the right label, score, hint and explanation for each decision |
+| `ResultView` match highlighting | the matched span is marked in the payload, not only listed |
+| `ResultView` policy line | the policy, its source and its version are shown with the thresholds |
+| `AuditLog` with `STORE_PAYLOAD_TEXT=false` | a row whose payload was not stored expands without `undefined` or `NaN` |
+| `PipelinePanel` blocked run | `downstream.invoked: false` renders as a decision, not as an error banner |
+| `States` | retry on failure, empty state, and `role="status"` on loading |
+
+Two real defects came out of writing them, both in the audit view, which is the evidence
+surface:
+
+1. **`AuditLog` crashed the whole list when a row's `signals.classifier.probability` was
+   missing** rather than `null`. The check was `!== null`, so `undefined.toFixed(3)` threw a
+   TypeError and took the page with it. The backend always writes `null`, so this needed a
+   partial or older row to fire, which is exactly the kind of row an audit log is asked to
+   display. Now guarded with `typeof === "number"`.
+2. **The audit row rendered empty quotes** for a rule match when the payload text was not
+   stored, because `signals.matches[].match` is dropped with the payload. It now says
+   "(payload text not stored)".
+
+The console also gained the policy line in `ResultView`: a decision that does not name the
+policy that produced its thresholds is half a record now that policies exist.
 
 ## Operational follow-ups
 

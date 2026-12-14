@@ -87,6 +87,25 @@ objects and `app.routes` does not list their leaves. Finding that out is why the
 version of that test passed while checking only three paths; it now asserts a minimum
 number of paths so it cannot pass vacuously again.
 
+## Frontend component tests
+
+```
+$ cd frontend && CI=true npx react-scripts test --watchAll=false
+Test Suites: 1 passed, 1 total
+Tests:       10 passed, 10 total
+```
+
+`frontend/src/__tests__/components.test.js` covers `ResultView` (block, review and allow from
+real API payload shapes, plus match highlighting and the policy line), `AuditLog` (a row whose
+payload was not stored, expanded and asserted free of `undefined` and `NaN`), `PipelinePanel`
+(a blocked run rendered as a decision with the model not invoked, and no error banner) and the
+`States` components.
+
+Writing them found two defects in the audit view, which is the surface a reviewer reads:
+`signals.classifier.probability` being absent rather than `null` crashed the whole list on
+`undefined.toFixed(3)`, and a rule match rendered empty quotes when the payload text had not
+been stored. Both fixed; see `ROADMAP.md`.
+
 ## Frontend build
 
 ```
@@ -121,9 +140,9 @@ the rate-limit headers that were missing.
 
 ## Not covered
 
-- No frontend unit or component tests. The console is covered by the responsive harness and
-  by manual end-to-end checks; adding React Testing Library coverage for `ResultView` and
-  the trace rendering is the next honest step.
+- Component coverage is behaviour-level only: 10 tests over the four components above. There is
+  no coverage threshold and no snapshot testing, deliberately: a snapshot of a 400-line result
+  view fails on every copy change and proves nothing.
 - No load or concurrency test. The classifier pass is ~2 ms and the service is a single
   uvicorn worker on a free instance; that has not been stress-tested.
 - No test that the process survives a restart with a populated database. Migrations are

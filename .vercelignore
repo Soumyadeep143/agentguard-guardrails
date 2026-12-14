@@ -1,0 +1,39 @@
+# Nothing here belongs in a Vercel upload.
+#
+# This project is a static console: Vercel builds frontend/ with create-react-app and serves
+# the output directory. There is no serverless function and the API lives on Render, so there
+# is no function package for a source file to leak into. This file is prophylactic: if a
+# function is ever added, these paths are already excluded, and it keeps the upload to the
+# console rather than the whole repository.
+#
+# Never upload an env file of any shape. The console's key is public by construction, but a
+# future secret in a .env file must not ride along in a source upload.
+
+# env files, every shape
+.env
+.env.*
+*.env
+!.env.example
+
+# Python service, SDK and examples: not part of the console build
+backend/
+sdk/
+examples/
+
+# caches and build output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+frontend/node_modules/
+frontend/build/
+
+# local data and databases
+*.db
+data/
+
+# tooling noise
+.DS_Store
+*.log

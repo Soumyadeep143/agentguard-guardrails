@@ -18,6 +18,9 @@ const VIEWPORTS = [
 ];
 
 const TABS = ["analyze", "pipeline", "audit", "benchmark"];
+// VIEWPORTS_ONLY=320x568,390x844 measures a subset while iterating; the full run is the
+// default and is what the report cites.
+const ONLY = (process.env.VIEWPORTS_ONLY || "").split(",").map((value) => value.trim()).filter(Boolean);
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
 const OUT = process.env.OUT_DIR || "/downloads/ag-vp";
 
@@ -71,7 +74,7 @@ async function measure(page) {
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars"],
   });
   const results = [];
-  for (const [name, width, height] of VIEWPORTS) {
+  for (const [name, width, height] of VIEWPORTS.filter(([name]) => ONLY.length === 0 || ONLY.includes(name))) {
     for (const tab of TABS) {
       const page = await browser.newPage();
       await page.setViewport({ width, height, deviceScaleFactor: 1 });
