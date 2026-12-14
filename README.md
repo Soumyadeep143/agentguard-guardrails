@@ -140,7 +140,8 @@ Every route that runs a detector requires a developer API key. Send it as `X-API
 |---|---|
 | `POST /api/guard/analyze` | `analyze` |
 | `POST /api/pipeline/run` | `pipeline` |
-| `GET /api/events*`, `/api/pipeline/*` | `events` |
+| `GET /api/events`, `/api/events/{id}`, `/api/events/stats`, `/api/pipeline/*` | `events` |
+| `GET /api/events/export` | `admin` (a bulk dump is an operator action) |
 | `GET /api/benchmark` | `benchmark` |
 | `POST /api/benchmark/run` | `benchmark_run` |
 | `GET /api/admin/*`, `DELETE /api/admin/*`, `POST /api/admin/*` | `admin` |
@@ -162,10 +163,16 @@ python scripts/manage_keys.py list   --spec "$AGENTGUARD_API_KEYS"
 python scripts/manage_keys.py revoke --label my-app --spec "$AGENTGUARD_API_KEYS"
 ```
 
-The console is a static site, so the key it uses is visible in its bundle by design. It
-carries only the scopes the console needs and is rate limited like any other client; it
-cannot reach admin routes. [SECURITY_REVIEW.md](SECURITY_REVIEW.md) explains why that is
-acceptable for a public demo and what a real deployment should do instead.
+The console is a static site, so the value it sends is visible in its bundle by design. It
+is a **public identifier, not a secret**, and the code calls it `PUBLIC_DEMO_KEY`. It
+carries `analyze`, `pipeline`, `events` and `benchmark` (read) only: no admin, no
+`benchmark_run`, and no bulk export.
+
+What keeps a published key honest is the partition. Every audit row records the label that
+wrote it, and a key reads only its own label's rows, so the demo shows the prompt it
+blocked without showing anyone else's. An operator key's rows are invisible to it, and a
+bulk export needs `admin`. [SECURITY_REVIEW.md](SECURITY_REVIEW.md) states the limits of
+that design and what a real multi-customer deployment should do instead.
 
 ## Detection policies
 
@@ -235,10 +242,13 @@ unmetered so a platform health check is never throttled.
   `{"error": "rate_limited", "limit_per_minute": 60, "burst": 20, "retry_after_seconds": 1, "path": "/api/guard/analyze"}`.
 - **On success**: every metered response carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`
   so a client can back off before it is rejected.
-- **Key**: the rightmost `X-Forwarded-For` hop, falling back to the socket address. Behind
-  Render's proxy that is the real client; a caller who can set the header can rotate buckets,
-  so this is spam control, not an authentication boundary. A trusted edge that overwrites the
-  header is the right place to fix that.
+- **Key**: a fingerprint of the presented credential plus the client address, per route.
+  Metering per credential is what stops one published key from turning into a single global
+  bucket that any stranger can exhaust for everybody; metering per address stops one caller
+  from spending another's budget. The address is the socket peer by default. `X-Forwarded-For`
+  is caller-supplied, so it is believed only when `TRUST_PROXY_HEADERS` is set, and
+  `PROXY_HOPS` says how many proxies append to the chain. An attacker with many addresses can
+  still multiply its budget: this is spam control, not an authentication boundary.
 - **Scope**: in process, one uvicorn worker. More workers or instances would need a shared
   store (Redis); today the limit is per instance, which is the deployment this runs.
 - `GET /api/limits` reports the limits in force plus how many requests the limiter has checked

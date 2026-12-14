@@ -27,7 +27,6 @@ SCOPES: Dict[str, Set[str]] = {
     "events": {
         "/api/events",
         "/api/events/stats",
-        "/api/events/export",
         "/api/metrics",
         "/api/pipeline/runs",
         "/api/pipeline/stats",
@@ -68,6 +67,10 @@ class ApiKey:
             return True  # any valid key may ask who it is
         if "*" in self.scopes:
             return True
+        # Checked before the prefix rules, because `/api/events` would otherwise grant
+        # `/api/events/export` by prefix and the admin-only rule would never apply.
+        if path in ADMIN_ONLY_PATHS:
+            return "admin" in self.scopes
         for scope in self.scopes:
             paths = SCOPES.get(scope, set())
             if "*" in paths:
@@ -147,11 +150,17 @@ class KeyStore:
         return len(self.keys)
 
 
+# Paths that leave the service as a file or a bulk dump. Raw stored text leaving in one
+# request is an operator action, not something a console needs, so these sit behind
+# `admin` even though reading the same rows one page at a time needs only `events`.
+ADMIN_ONLY_PATHS = {"/api/events/export"}
+
+
 def resolve_scope(path: str) -> Optional[str]:
     """The scope a path requires, or None when it is public/unmapped."""
     if path in PUBLIC_PATHS:
         return None
-    if path.startswith("/api/admin/"):
+    if path in ADMIN_ONLY_PATHS or path.startswith("/api/admin/"):
         return "admin"
     for scope, paths in SCOPES.items():
         if path in paths:
@@ -170,6 +179,21 @@ def extract_key(headers: Dict[str, str]) -> Optional[str]:
     if authorization.lower().startswith("bearer "):
         return authorization[7:].strip()
     return None
+
+
+def visible_labels(api_key: Optional[Dict[str, object]]) -> Optional[Set[str]]:
+    """The partition a caller may read: its own label, or every label for an admin key.
+
+    `None` means unrestricted. Anything that cannot name a label gets an empty set, which
+    reads as no rows rather than as every row.
+    """
+    if not isinstance(api_key, dict):
+        return set()
+    scopes = api_key.get("scopes") or []
+    if "*" in scopes or "admin" in scopes:
+        return None
+    label = api_key.get("label")
+    return {str(label)} if label else set()
 
 
 def split_required(path: str) -> Tuple[bool, Optional[str]]:

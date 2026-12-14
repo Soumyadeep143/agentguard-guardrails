@@ -130,6 +130,44 @@ apply `.vercelignore` (the CLI applies it at upload, not at build), so a shrinki
 count would have measured something that did not happen. The `.vercelignore` stays because it
 narrows what is uploaded; the evidence above replaces the count.
 
+## The console key is a published credential (2026-12-14)
+
+The console is a static site, so the value it sends is in the bundle anyone can download.
+It was described as "a scoped key", which read as a secret and was not one. Measured
+against the live API with the string lifted out of `main.f7b8da83.js`:
+
+| Probe | Result before | Result now |
+| --- | --- | --- |
+| `GET /api/auth/whoami` | `label: console`, scopes `analyze, benchmark, benchmark_run, events, pipeline` | same, and the key is now called `PUBLIC_DEMO_KEY` in the code |
+| `GET /api/events` | 200, every stored row | 200, only rows this label wrote |
+| `GET /api/events/export` | 200, whole store as CSV | 403 `insufficient_scope`, `required_scope: admin` |
+| `GET /api/admin/retention` | 403 | 403 |
+| `DELETE /api/admin/events/{id}` | 403 | 403 |
+| `POST /api/admin/events/purge` | 403 | 403 |
+| `POST /api/pipeline/run` | 200, `downstream.invoked: true` | 200, unchanged (the model on this deployment is a stub, so the cost is compute) |
+| `POST /api/benchmark/run` | allowed | 403: `benchmark_run` is no longer in the demo scope |
+| `Origin: https://attacker-controlled.vercel.app` | allowed by the `*.vercel.app` regex | refused; both console origins are named explicitly |
+
+Three changes carry that:
+
+1. **The audit log is partitioned by key label.** Every row records the label that wrote
+   it, and a read is filtered to the caller's label. An admin key reads every label. A row
+   outside the caller's partition reads as `404`, not `403`, because a 403 would confirm
+   that someone else's row exists at that id.
+2. **Bulk export needs `admin`.** Raw stored text leaving in one request is an operator
+   action. The console never called it.
+3. **The bucket is per credential and per client address.** `X-Forwarded-For` was trusted
+   unconditionally, so a caller could mint a fresh bucket per request by rotating the
+   header; two forged values landed in two fresh buckets on the live API. It is now
+   believed only with `TRUST_PROXY_HEADERS`, and `/api/limits` describes the bucket the
+   code actually uses instead of the one the docs described.
+
+`STORE_PAYLOAD_TEXT` was on in the live environment by default (`_env(..., "true")`, not
+declared in `render.yaml`), and a probe read its own blocked payload back verbatim. It is
+now `false` in the Render environment. With the partition in place it can go back on: a
+demo then shows the prompt it blocked, because the row is one the demo itself wrote. That
+switch belongs in the same change as the partition, not after it.
+
 ## How deploys happen
 
 Both services are Git-linked to `main`. Pushing is the only deploy mechanism used; no

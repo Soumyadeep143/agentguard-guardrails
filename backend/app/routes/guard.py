@@ -88,6 +88,10 @@ async def analyze(payload: AnalyzeRequest, request: Request):
     _, redactions = redact(payload.text)
 
     should_log = result["decision"] != "allow" or config.LOG_ALLOWED
-    logged = events.record(result, payload.text, payload.source or "api", request_id) if should_log else False
+    logged = (
+        events.record(result, payload.text, payload.source or "api", request_id, key_label=caller_label(request))
+        if should_log
+        else False
+    )
 
     return {**result, "request_id": request_id, "created_at": created_at, "logged": logged, "redactions": redactions}

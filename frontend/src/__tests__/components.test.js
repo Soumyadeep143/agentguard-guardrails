@@ -6,6 +6,7 @@ import "@testing-library/jest-dom";
 import ResultView from "../components/ResultView";
 import PipelinePanel from "../components/PipelinePanel";
 import AuditLog from "../components/AuditLog";
+import BenchmarkPanel from "../components/BenchmarkPanel";
 import { Empty, Failure, Loading } from "../components/States";
 
 // These tests assert what a component does with a given response, which is the one thing
@@ -240,5 +241,42 @@ describe("PipelinePanel", () => {
     expect(screen.getByText(/the model was never called/i)).toBeInTheDocument();
     // The distinction that matters: a refused request is a result, not a failure banner.
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("BenchmarkPanel", () => {
+  // The fixture is a real `/api/benchmark` response, captured from the live deployment.
+  // A hand-written shape drifts from the contract; this one cannot.
+  const benchmark = require("./fixtures/benchmark.json");
+
+  it("reads the last benchmark result with the demo key", async () => {
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, json: async () => benchmark }));
+    render(<BenchmarkPanel />);
+    expect(await screen.findByText(`${(benchmark.detection.detection_rate * 100).toFixed(1)}%`)).toBeInTheDocument();
+    expect(
+      screen.getByText(new RegExp(`${benchmark.corpus.attacks} attacks, ${benchmark.corpus.benign} benign`, "i"))
+    ).toBeInTheDocument();
+  });
+
+  it("says running the suite needs an operator key, instead of showing a bare failure", async () => {
+    // The public demo key may read the last result but not start a run: that is the
+    // scope boundary, and a visitor should read it as a rule rather than as a fault.
+    global.fetch = jest.fn((url) =>
+      String(url).includes("/api/benchmark/run")
+        ? Promise.resolve({
+            ok: false,
+            status: 403,
+            json: async () => ({
+              error: "insufficient_scope",
+              message: "Key 'demo-public' may not call /api/benchmark/run.",
+              required_scope: "benchmark_run",
+            }),
+          })
+        : Promise.resolve({ ok: true, json: async () => benchmark })
+    );
+    render(<BenchmarkPanel />);
+    await screen.findByText(`${(benchmark.detection.detection_rate * 100).toFixed(1)}%`);
+    await userEvent.click(screen.getByRole("button", { name: /re-run now/i }));
+    expect(await screen.findByText(/needs an operator key/i)).toBeInTheDocument();
   });
 });

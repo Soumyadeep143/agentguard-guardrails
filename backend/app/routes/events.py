@@ -9,12 +9,18 @@ import csv
 import io
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from app.security.api_keys import visible_labels
 from app.services import events, requests_log
 
 router = APIRouter(tags=["events"])
+
+
+def _caller(request: Request) -> Optional[dict]:
+    """The authenticated key, as the auth middleware left it on the request state."""
+    return (getattr(request, "scope", {}) or {}).get("state", {}).get("api_key")
 
 EXPORT_COLUMNS = (
     "id",
@@ -33,6 +39,7 @@ EXPORT_COLUMNS = (
 
 @router.get("/events")
 async def list_events(
+    request: Request,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=100000),
     decision: Optional[str] = Query(None, pattern="^(block|review|allow)$"),
@@ -45,7 +52,12 @@ async def list_events(
     max_score: Optional[float] = Query(None, ge=0.0, le=1.0),
     include_benchmark: bool = Query(False, description="Include rows written by benchmark runs"),
 ):
-    """Search the audit log. Newest first, with the total match count for paging."""
+    """Search the audit log. Newest first, with the total match count for paging.
+
+    Scoped to the caller's partition: a key reads the rows its own label wrote. An admin
+    key reads every label. That is what makes storing payload text safe once more than
+    one key can write to the same deployment.
+    """
     return events.search_events(
         limit=limit,
         offset=offset,
@@ -58,18 +70,20 @@ async def list_events(
         until=until,
         min_score=min_score,
         max_score=max_score,
+        labels=visible_labels(_caller(request)),
     )
 
 
 @router.get("/events/stats")
-async def event_stats(include_benchmark: bool = Query(False)):
-    stats = events.stats(include_benchmark=include_benchmark)
+async def event_stats(request: Request, include_benchmark: bool = Query(False)):
+    stats = events.stats(include_benchmark=include_benchmark, labels=visible_labels(_caller(request)))
     stats["requests"] = requests_log.summary()
     return stats
 
 
 @router.get("/events/export")
 async def export_events(
+    request: Request,
     format: str = Query("csv", pattern="^(csv|json)$"),
     limit: int = Query(2000, ge=1, le=5000),
     decision: Optional[str] = Query(None, pattern="^(block|review|allow)$"),
@@ -82,7 +96,9 @@ async def export_events(
     reveal a credential the log does not already hold, and cannot recover text that
     `MAX_STORED_TEXT_CHARS` truncated.
     """
-    rows = events.export_rows(limit=limit, include_benchmark=include_benchmark)
+    rows = events.export_rows(
+        limit=limit, include_benchmark=include_benchmark, labels=visible_labels(_caller(request))
+    )
     if decision:
         rows = [row for row in rows if row["decision"] == decision]
     meta = {
@@ -109,8 +125,8 @@ async def export_events(
 
 
 @router.get("/events/{event_id}")
-async def get_event(event_id: int):
-    event = events.get_event(event_id)
+async def get_event(event_id: int, request: Request):
+    event = events.get_event(event_id, labels=visible_labels(_caller(request)))
     if event is None:
         raise HTTPException(status_code=404, detail=f"no event with id {event_id}")
     return event

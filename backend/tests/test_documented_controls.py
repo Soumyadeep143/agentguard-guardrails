@@ -39,6 +39,9 @@ DOCS = [
 NOT_BACKEND_CONFIG = {
     "REACT_APP_API_BASE_URL",
     "REACT_APP_API_KEY",
+    # The name of the frontend constant, not a backend setting: the value arrives through
+    # REACT_APP_API_KEY and is compiled into the bundle.
+    "PUBLIC_DEMO_KEY",
     "PYTHON_VERSION",
     "PYTHONPATH",
     "HTTP",
@@ -79,6 +82,8 @@ DOCUMENTED_CONTROLS = {
     "AUTH_MODE",
     "RATE_LIMIT_ENABLED",
     "MAX_DOCUMENTS",
+    "TRUST_PROXY_HEADERS",
+    "PROXY_HOPS",
 }
 
 
@@ -159,3 +164,45 @@ def test_the_console_limitations_still_match_the_storage_policy():
     constants = (REPO / "frontend" / "src" / "constants.js").read_text(encoding="utf-8")
     assert "LIMITS" in constants
     assert "retention" in constants.lower()
+
+
+def test_the_export_claim_matches_the_code():
+    """The review says a bulk export needs admin. It must, in both directions."""
+    review = (REPO / "SECURITY_REVIEW.md").read_text(encoding="utf-8")
+    assert "/api/events/export" in review and "admin-only" in review
+    keys_source = (REPO / "backend" / "app" / "security" / "api_keys.py").read_text(encoding="utf-8")
+    assert "ADMIN_ONLY_PATHS" in keys_source and '"/api/events/export"' in keys_source
+    # Checked before the prefix rules, or `/api/events` would grant it by prefix.
+    assert "if path in ADMIN_ONLY_PATHS:" in keys_source
+
+
+def test_the_partition_claim_matches_the_code():
+    """The review says a key reads only its own label's rows."""
+    review = (REPO / "SECURITY_REVIEW.md").read_text(encoding="utf-8")
+    assert "partitioned by key label" in review
+    events_source = (REPO / "backend" / "app" / "services" / "events.py").read_text(encoding="utf-8")
+    assert "key_label" in events_source
+    assert "key_label IN" in events_source, "no query filters by label, so the partition is not enforced on reads"
+    keys_source = (REPO / "backend" / "app" / "security" / "api_keys.py").read_text(encoding="utf-8")
+    assert "def visible_labels" in keys_source
+
+
+def test_the_rate_limit_claim_matches_the_code():
+    """`/api/limits` describes the bucket key. It must describe the one the code uses."""
+    review = (REPO / "SECURITY_REVIEW.md").read_text(encoding="utf-8")
+    assert "TRUST_PROXY_HEADERS" in review
+    limits_source = (REPO / "backend" / "app" / "middleware" / "limits.py").read_text(encoding="utf-8")
+    assert "def credential_fingerprint" in limits_source, "the bucket is not keyed per credential"
+    assert 'getattr(config, "TRUST_PROXY_HEADERS", False)' in limits_source, (
+        "X-Forwarded-For is trusted without being configured"
+    )
+
+
+def test_the_limits_endpoint_describes_the_bucket_it_uses():
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:
+        body = client.get("/api/limits").json()
+    assert "credential fingerprint" in body["scope"]
+    assert body["bucket_key"]["trust_proxy_headers"] == config.TRUST_PROXY_HEADERS
+    assert body["bucket_key"]["address_source"] == ("x-forwarded-for" if config.TRUST_PROXY_HEADERS else "socket peer")

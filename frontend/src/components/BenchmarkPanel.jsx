@@ -17,7 +17,17 @@ export default function BenchmarkPanel() {
       setData(result);
       setError(null);
     } catch (requestError) {
-      setError(requestError);
+      // Running the suite needs an operator key; the public demo key may read the last
+      // result but not start a run. Say so instead of showing a bare failure.
+      if (requestError && requestError.status === 403) {
+        setError({
+          message:
+            "Running the benchmark needs an operator key. The public demo key can read the last result but cannot start a run.",
+          kind: "forbidden",
+        });
+      } else {
+        setError(requestError);
+      }
     } finally {
       setBusy(false);
     }

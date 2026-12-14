@@ -3,12 +3,21 @@
 Both are pure ASGI middleware so they run before routing and before body parsing,
 and so a rejected request never reaches a detector or the model.
 
-Rate limiting is a token bucket per client key and per route. State is in process:
-one uvicorn worker means one bucket set, which is the deployment this service runs.
-Adding workers or instances would need a shared store (Redis); that is called out in
-the README rather than pretended away.
+Rate limiting is a token bucket per (credential, client address, route). The credential
+part is a fingerprint of the presented key, so one key's traffic is metered separately
+from another's; the address part means a published key does not turn into a single
+global bucket that any stranger can exhaust for everybody. The address comes from the
+socket peer unless TRUST_PROXY_HEADERS is set, because X-Forwarded-For is a header the
+caller writes.
+
+What this is not: a defence against an attacker who controls many addresses, and not a
+defence at all against a forged credential, which is rejected by auth before it reaches
+a detector. State is in process: one uvicorn worker means one bucket set, which is the
+deployment this service runs. Adding workers or instances needs a shared store (Redis);
+that is called out in the README rather than pretended away.
 """
 
+import hashlib
 import json
 import math
 import time
@@ -119,23 +128,50 @@ class RateLimiter:
         }
 
 
-def client_key(scope: Scope) -> str:
-    """Best-effort client identity.
+def client_address(scope: Scope) -> str:
+    """The client address used for rate limiting.
 
-    Behind a proxy the rightmost X-Forwarded-For entry is the hop that proxy saw,
-    which is the closest thing to the real client available here. A caller who can
-    set that header can rotate buckets, so this is a spam control, not an
-    authentication boundary; a trusted edge (Cloudflare, an API gateway) that
-    overwrites the header is the correct place to fix that.
+    By default this is the socket peer. `X-Forwarded-For` is only believed when
+    `TRUST_PROXY_HEADERS` is on, and then the entry `PROXY_HOPS` from the right is used:
+    each trusted proxy appends the peer it saw, so with one proxy in front the last
+    entry is the address that proxy observed. Trusting the header without that
+    configuration hands the caller its own bucket key, which is the same as having no
+    limit at all.
     """
-    headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in scope.get("headers", [])}
-    forwarded = headers.get("x-forwarded-for")
-    if forwarded:
-        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
-        if parts:
-            return parts[-1]
+    from app import config
+
+    if getattr(config, "TRUST_PROXY_HEADERS", False):
+        headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in scope.get("headers", [])}
+        forwarded = headers.get("x-forwarded-for")
+        if forwarded:
+            parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+            hops = max(1, getattr(config, "PROXY_HOPS", 1))
+            if len(parts) >= hops:
+                return parts[-hops]
     client = scope.get("client")
     return client[0] if client else "unknown"
+
+
+def credential_fingerprint(scope: Scope) -> str:
+    """A short digest of the presented key, so each credential is metered separately.
+
+    Hashing rather than storing the key means a bucket table cannot leak a usable
+    credential. An absent or malformed key shares one bucket, and those requests are
+    rejected by auth anyway, so the shared bucket costs nothing.
+    """
+    headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in scope.get("headers", [])}
+    raw = headers.get("x-api-key")
+    if not raw:
+        authorization = headers.get("authorization", "")
+        raw = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not raw:
+        return "anonymous"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def client_key(scope: Scope) -> str:
+    """The bucket identity: credential fingerprint plus client address."""
+    return f"{credential_fingerprint(scope)}@{client_address(scope)}"
 
 
 def _json_response(status: int, payload: dict, extra_headers: Optional[Dict[str, str]] = None) -> Tuple[bytes, list]:

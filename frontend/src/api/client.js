@@ -1,9 +1,21 @@
 const RAW_BASE = process.env.REACT_APP_API_BASE_URL || "http://localhost:8000";
 
-// The console is a client of the public API, so it carries its own scoped key.
-// This key is visible in the browser by construction; it can only call the routes
-// the console uses and is rate limited like any other client. See SECURITY_REVIEW.md.
-export const API_KEY = process.env.REACT_APP_API_KEY || "";
+// A PUBLIC IDENTIFIER, NOT A SECRET.
+//
+// A static console cannot hold a secret: this value is compiled into JavaScript the
+// browser downloads, so anyone can read it. It is named for what it is. It authenticates
+// the demo, nothing more:
+//
+//   - scopes: analyze, pipeline, events, benchmark (read). No admin, no benchmark_run.
+//   - the audit log is partitioned by key label, so this key reads the rows it wrote and
+//     nobody else's; an operator key's rows are invisible to it.
+//   - bulk export is admin-only, so it cannot turn the store into a file.
+//   - it is rate limited per credential and per client address like any other key.
+//
+// The control that matters is that a published key grants nothing an anonymous visitor
+// does not already get: the same demo, over the same endpoints, writing rows only it can
+// read. Treating it as a secret would be the mistake; naming it one would be worse.
+export const PUBLIC_DEMO_KEY = process.env.REACT_APP_API_KEY || "";
 
 export const API_BASE = RAW_BASE.replace(/\/+$/, "");
 
@@ -25,7 +37,7 @@ export async function apiFetch(path, { method = "GET", body, timeoutMs = 30000, 
   try {
     const headers = {};
     if (body) headers["Content-Type"] = "application/json";
-    if (API_KEY) headers["X-API-Key"] = API_KEY;
+    if (PUBLIC_DEMO_KEY) headers["X-API-Key"] = PUBLIC_DEMO_KEY;
     response = await fetch(url, {
       method,
       headers,

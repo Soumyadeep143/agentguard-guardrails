@@ -25,6 +25,13 @@ EVENTS_DB_PATH = _env_path("EVENTS_DB_PATH", BACKEND_DIR / "data" / "events.db")
 # Chosen from the measured operating-point curve in /api/benchmark: 0.65 blocks
 # 64% of the evaluation attacks while blocking 2.4% of benign text. Raise it for
 # fewer false positives, lower it to catch more.
+# Whether to believe X-Forwarded-For when identifying a client for rate limiting.
+# It is off by default: the header is caller-supplied, so trusting it by default lets a
+# caller mint a fresh bucket per request. Turn it on only behind an edge that sets the
+# header itself, and set PROXY_HOPS to how many proxies append to the chain.
+TRUST_PROXY_HEADERS = _env("TRUST_PROXY_HEADERS", "false").lower() in {"1", "true", "yes"}
+PROXY_HOPS = max(1, int(_env("PROXY_HOPS", "1")))
+
 BLOCK_THRESHOLD = float(_env("BLOCK_THRESHOLD", "0.65"))
 REVIEW_THRESHOLD = float(_env("REVIEW_THRESHOLD", "0.45"))
 CLASSIFIER_WEIGHT = float(_env("CLASSIFIER_WEIGHT", "0.9"))

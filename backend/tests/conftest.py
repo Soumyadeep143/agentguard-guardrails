@@ -10,6 +10,10 @@ import sys
 
 TEST_KEY = "ag_live_" + "0" * 40
 ADMIN_KEY = "ag_live_" + "1" * 40
+# Two non-admin keys with overlapping scopes, so the partition between labels can be
+# tested: each may read the audit log, and neither may read the other's rows.
+DEMO_KEY = "ag_live_" + "2" * 40
+OTHER_KEY = "ag_live_" + "3" * 40
 
 os.environ.setdefault("AUTH_MODE", "required")
 os.environ.setdefault(
@@ -18,6 +22,8 @@ os.environ.setdefault(
         [
             f"test:admin:{hashlib.sha256(TEST_KEY.encode()).hexdigest()}",
             f"admin:admin:{hashlib.sha256(ADMIN_KEY.encode()).hexdigest()}",
+            f"demo:analyze|pipeline|events:{hashlib.sha256(DEMO_KEY.encode()).hexdigest()}",
+            f"other:analyze|pipeline|events:{hashlib.sha256(OTHER_KEY.encode()).hexdigest()}",
         ]
     ),
 )

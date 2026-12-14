@@ -12,7 +12,7 @@ import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app import config
 from app.security.redaction import redact
@@ -57,7 +57,12 @@ MIGRATIONS = {
         ("original_length", "INTEGER NOT NULL DEFAULT 0"),
         ("redacted", "INTEGER NOT NULL DEFAULT 0"),
         ("text_stored", "INTEGER NOT NULL DEFAULT 1"),
-    ]
+        # Which key wrote the row. This is the partition that makes it safe to store
+        # payload text: a key reads back its own rows and nobody else's, so a public
+        # demo credential sees its own probes rather than every caller's traffic.
+        ("key_label", "TEXT NOT NULL DEFAULT 'unknown'"),
+    ],
+    "pipeline_runs": [("key_label", "TEXT NOT NULL DEFAULT 'unknown'")],
 }
 
 
@@ -108,7 +113,7 @@ def _stored_signals(result: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def record(result: Dict[str, Any], text: str, source: str, request_id: str) -> bool:
+def record(result: Dict[str, Any], text: str, source: str, request_id: str, key_label: str = "unknown") -> bool:
     """Store one decision, under the configured redaction and retention policy.
 
     - `REDACTION_ENABLED=false` stores the payload unredacted; it is off by default
@@ -125,8 +130,8 @@ def record(result: Dict[str, Any], text: str, source: str, request_id: str) -> b
         with _connect() as conn:
             conn.execute(
                 "INSERT INTO events (request_id, created_at, decision, score, text, text_sha256, source, categories, "
-                "signals, explanation, latency_ms, redactions, original_length, redacted, text_stored) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "signals, explanation, latency_ms, redactions, original_length, redacted, text_stored, key_label) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     request_id,
                     datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -143,6 +148,7 @@ def record(result: Dict[str, Any], text: str, source: str, request_id: str) -> b
                     len(text),
                     1 if findings else 0,
                     1 if config.STORE_PAYLOAD_TEXT else 0,
+                    key_label or "unknown",
                 ),
             )
             enforce_retention(conn)
@@ -213,13 +219,14 @@ def purge_events(before: Optional[str] = None, decision: Optional[str] = None) -
         return 0
 
 
-def record_pipeline(run: Dict[str, Any]) -> bool:
+def record_pipeline(run: Dict[str, Any], key_label: str = "unknown") -> bool:
     """Store a pipeline run. The trace holds only redacted text and scores."""
     try:
         with _connect() as conn:
             conn.execute(
                 "INSERT INTO pipeline_runs (request_id, created_at, decision, blocked_at, downstream_invoked, "
-                "documents_received, documents_blocked, total_latency_ms, trace) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "documents_received, documents_blocked, total_latency_ms, trace, key_label) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run["request_id"],
                     datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -230,6 +237,7 @@ def record_pipeline(run: Dict[str, Any]) -> bool:
                     len(run["documents"]["blocked"]),
                     run["total_latency_ms"],
                     json.dumps({"trace": run["trace"], "enforcement": run["enforcement"], "documents": run["documents"]}),
+                    key_label or "unknown",
                 ),
             )
         return True
@@ -254,6 +262,7 @@ def _row_to_dict(row: sqlite3.Row, include_text: bool = True) -> Dict[str, Any]:
         "redacted": bool(row["redacted"]) if "redacted" in row.keys() else False,
         "original_length": row["original_length"] if "original_length" in row.keys() else None,
         "text_stored": bool(row["text_stored"]) if "text_stored" in row.keys() else True,
+        "key_label": row["key_label"] if "key_label" in row.keys() else "unknown",
     }
     if include_text:
         item["text"] = row["text"]
@@ -273,10 +282,20 @@ def _where(
     until: Optional[str] = None,
     min_score: Optional[float] = None,
     max_score: Optional[float] = None,
+    labels: Optional[Set[str]] = None,
 ) -> Tuple[str, List[Any]]:
-    """Build the WHERE clause for a search. Every value is a bound parameter."""
+    """Build the WHERE clause for a search. Every value is a bound parameter.
+
+    `labels` is the partition: the labels the caller may read. None means every label,
+    which only an admin caller gets.
+    """
     clauses: List[str] = []
     params: List[Any] = []
+    if labels is not None:
+        if not labels:
+            return " WHERE 0 = 1", []
+        clauses.append(f"key_label IN ({', '.join('?' for _ in labels)})")
+        params.extend(sorted(labels))
     if not include_benchmark:
         clauses.append("source != ?")
         params.append(BENCHMARK_SOURCE)
@@ -321,9 +340,10 @@ def search_events(
     until: Optional[str] = None,
     min_score: Optional[float] = None,
     max_score: Optional[float] = None,
+    labels: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     """Filtered, paged search over the audit log. Returns the page and the total match count."""
-    where, params = _where(decision, include_benchmark, query, category, source, since, until, min_score, max_score)
+    where, params = _where(decision, include_benchmark, query, category, source, since, until, min_score, max_score, labels)
     try:
         with _connect() as conn:
             total = conn.execute(f"SELECT COUNT(*) AS c FROM events{where}", params).fetchone()["c"]
@@ -341,29 +361,49 @@ def search_events(
         return {"items": [], "total": 0, "limit": limit, "offset": offset, "has_more": False}
 
 
-def list_events(limit: int = 50, decision: Optional[str] = None, include_benchmark: bool = False) -> List[Dict[str, Any]]:
-    return search_events(limit=limit, decision=decision, include_benchmark=include_benchmark)["items"]
+def list_events(
+    limit: int = 50,
+    decision: Optional[str] = None,
+    include_benchmark: bool = False,
+    labels: Optional[Set[str]] = None,
+) -> List[Dict[str, Any]]:
+    return search_events(limit=limit, decision=decision, include_benchmark=include_benchmark, labels=labels)["items"]
 
 
-def export_rows(limit: int = 2000, include_benchmark: bool = False) -> List[Dict[str, Any]]:
+def export_rows(limit: int = 2000, include_benchmark: bool = False, labels: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
     """Rows for a safe export: the stored (already redacted) text only, newest first."""
-    page = search_events(limit=limit, include_benchmark=include_benchmark)
+    page = search_events(limit=limit, include_benchmark=include_benchmark, labels=labels)
     return page["items"]
 
 
-def get_event(event_id: int) -> Optional[Dict[str, Any]]:
+def get_event(event_id: int, labels: Optional[Set[str]] = None) -> Optional[Dict[str, Any]]:
+    """One row, or None. A row outside the caller's partition reads as absent, not forbidden:
+    a 403 would confirm that someone else's row exists at that id."""
     try:
         with _connect() as conn:
             row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
-        return _row_to_dict(row) if row else None
+        if row is None:
+            return None
+        if labels is not None and row["key_label"] not in labels:
+            return None
+        return _row_to_dict(row)
     except Exception:  # pragma: no cover
         return None
 
 
-def list_pipeline_runs(limit: int = 20) -> List[Dict[str, Any]]:
+def list_pipeline_runs(limit: int = 20, labels: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
     try:
         with _connect() as conn:
-            rows = conn.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            if labels is None:
+                rows = conn.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            elif not labels:
+                rows = []
+            else:
+                placeholders = ", ".join("?" for _ in labels)
+                rows = conn.execute(
+                    f"SELECT * FROM pipeline_runs WHERE key_label IN ({placeholders}) ORDER BY id DESC LIMIT ?",
+                    [*sorted(labels), limit],
+                ).fetchall()
         return [
             {
                 "id": row["id"],
@@ -376,6 +416,7 @@ def list_pipeline_runs(limit: int = 20) -> List[Dict[str, Any]]:
                 "documents_blocked": row["documents_blocked"],
                 "total_latency_ms": row["total_latency_ms"],
                 "trace": json.loads(row["trace"]),
+                "key_label": row["key_label"] if "key_label" in row.keys() else "unknown",
             }
             for row in rows
         ]
@@ -392,28 +433,50 @@ def count_events() -> int:
         return 0
 
 
-def stats(include_benchmark: bool = False) -> Dict[str, Any]:
-    where = "" if include_benchmark else " WHERE source != 'benchmark'"
+def stats(include_benchmark: bool = False, labels: Optional[Set[str]] = None) -> Dict[str, Any]:
+    """Counts over the caller's partition. `labels=None` means every label (admin only)."""
+    clauses: List[str] = []
+    params: List[Any] = []
+    if not include_benchmark:
+        clauses.append("source != 'benchmark'")
+    if labels is not None:
+        if not labels:
+            clauses.append("0 = 1")
+        else:
+            clauses.append(f"key_label IN ({', '.join('?' for _ in labels)})")
+            params.extend(sorted(labels))
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    pipeline_where = ""
+    pipeline_params: List[Any] = []
+    if labels is not None:
+        if not labels:
+            pipeline_where = " WHERE 0 = 1"
+        else:
+            pipeline_where = f" WHERE key_label IN ({', '.join('?' for _ in labels)})"
+            pipeline_params.extend(sorted(labels))
     try:
         with _connect() as conn:
-            total = conn.execute(f"SELECT COUNT(*) AS c FROM events{where}").fetchone()["c"]
+            total = conn.execute(f"SELECT COUNT(*) AS c FROM events{where}", params).fetchone()["c"]
             by_decision = {
                 row["decision"]: row["c"]
-                for row in conn.execute(f"SELECT decision, COUNT(*) AS c FROM events{where} GROUP BY decision")
+                for row in conn.execute(f"SELECT decision, COUNT(*) AS c FROM events{where} GROUP BY decision", params)
             }
             by_category: Dict[str, int] = {}
-            for row in conn.execute(f"SELECT categories FROM events{where}"):
+            for row in conn.execute(f"SELECT categories FROM events{where}", params):
                 for category in json.loads(row["categories"]):
                     by_category[category] = by_category.get(category, 0) + 1
             redacted = conn.execute(
-                f"SELECT COUNT(*) AS c FROM events{where + ' AND' if where else ' WHERE'} redacted = 1"
+                f"SELECT COUNT(*) AS c FROM events{where + ' AND' if where else ' WHERE'} redacted = 1", params
             ).fetchone()["c"]
             recent = conn.execute(
-                f"SELECT COUNT(*) AS c FROM events{where} AND created_at >= ?" if where else "SELECT COUNT(*) AS c FROM events WHERE created_at >= ?",
-                ((datetime.now(timezone.utc).replace(microsecond=0).isoformat()),),
+                f"SELECT COUNT(*) AS c FROM events{where + ' AND' if where else ' WHERE'} created_at >= ?",
+                [*params, datetime.now(timezone.utc).replace(microsecond=0).isoformat()],
             ).fetchone()["c"]
-            pipeline_total = conn.execute("SELECT COUNT(*) AS c FROM pipeline_runs").fetchone()["c"]
-            pipeline_blocked = conn.execute("SELECT COUNT(*) AS c FROM pipeline_runs WHERE downstream_invoked = 0").fetchone()["c"]
+            pipeline_total = conn.execute(f"SELECT COUNT(*) AS c FROM pipeline_runs{pipeline_where}", pipeline_params).fetchone()["c"]
+            pipeline_blocked = conn.execute(
+                f"SELECT COUNT(*) AS c FROM pipeline_runs{pipeline_where + ' AND' if pipeline_where else ' WHERE'} downstream_invoked = 0",
+                pipeline_params,
+            ).fetchone()["c"]
         return {
             "total": total,
             "by_decision": by_decision,
@@ -426,3 +489,5 @@ def stats(include_benchmark: bool = False) -> Dict[str, Any]:
         }
     except Exception:  # pragma: no cover
         return {"total": 0, "by_decision": {}, "by_category": {}, "redacted_events": 0, "today": 0, "pipeline_runs": 0, "pipeline_blocked_before_model": 0}
+
+

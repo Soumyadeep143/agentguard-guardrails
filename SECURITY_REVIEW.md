@@ -24,13 +24,27 @@ can enforce.
 | A request is attributable | `/api/auth/whoami` returns label and scopes; the request log records the label | `test_whoami_reports_the_key` |
 | No silent open mode | `AUTH_MODE=required` by default; `disabled` must be set deliberately and shows on `/health` | `test_versions_are_published` |
 
-**The console's key is public by design.** A static site cannot keep a secret, so the
-console carries a key with only `analyze`, `pipeline`, `events`, `benchmark` and
-`benchmark_run`, and it is rate limited like any other client. It cannot call admin
-routes. Anyone can copy it from the bundle and spend that tenant's rate limit; that is
-the accepted cost of a public demo, and the fix for a real deployment is to put the
-console behind the operator's own auth or proxy the calls server-side. This is a limit,
-not a design goal.
+**The console's key is a public identifier, not a secret.** A static site cannot keep a
+secret: the value is compiled into JavaScript the browser downloads, so calling it a key
+was always going to mislead the next reader. It is now named `PUBLIC_DEMO_KEY` in the
+code and commented as a public identifier.
+
+What it grants, measured against the live deployment rather than read off the scope
+table:
+
+| Question | Answer |
+| --- | --- |
+| Scopes | `analyze`, `pipeline`, `events`, `benchmark` (read). No `admin`, no `benchmark_run` |
+| Can it delete, purge or read retention? | No: `403 insufficient_scope`, `required_scope: admin` |
+| Can it reach another caller's rows? | No: the audit log is partitioned by key label, and a key reads only the rows its own label wrote. An operator key's rows are invisible to it |
+| Can it dump the store? | No: `GET /api/events/export` is admin-only, so a bulk export needs an operator key |
+| Can it spend money? | It can call `/api/pipeline/run`, which invokes the downstream model. On this deployment that model is a deterministic stub, so the cost is compute. **With a paid provider configured, a published key can spend the operator's budget**, and that is the reason the demo key does not carry `benchmark_run` |
+| Can it be exhausted for everyone? | No: buckets are keyed per credential and per client address, so one visitor's traffic does not spend another's budget |
+
+The partition is what makes this coherent: the demo can show the prompt it blocked,
+because the row it shows is one the demo itself wrote. A real multi-customer deployment
+still wants the console behind the operator's own auth or a server-side proxy; this is a
+limit of a public demo, not a design goal.
 
 ## 3. Request boundary
 
@@ -190,8 +204,12 @@ pinned in the same test file so it cannot grow silently, and the console states 
 5. **Durable audit.** SQLite on `/tmp` on the free tier. Retention bounds the table, but a
    restart loses the log.
 6. **Rate-limit state is per process.** A second instance would have its own buckets.
-7. **Client IP trust.** The limiter uses the rightmost `X-Forwarded-For` hop, which is
-   correct behind Render's proxy and spoofable in a different topology.
+7. **Client identity for rate limiting.** Buckets are keyed on a credential fingerprint
+   and a client address. The address is the socket peer by default; `X-Forwarded-For` is
+   believed only when `TRUST_PROXY_HEADERS` is set, with `PROXY_HOPS` naming how many
+   proxies append to the chain. Before this, the header was trusted unconditionally and a
+   caller could mint a fresh bucket per request by rotating it. An attacker with many
+   addresses can still multiply its budget; this is a spam control, not an identity.
 8. **Redaction is pattern-based.** A credential in an unusual format can survive into the
    stored payload prefix. Redaction reduces exposure; it is not a guarantee. Setting
    `STORE_PAYLOAD_TEXT=false` removes the exposure entirely at the cost of the evidence.

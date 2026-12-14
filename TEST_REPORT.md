@@ -81,6 +81,11 @@ Each one corresponds to a defect that was live in the 1.1.0 deployment.
 | the retention claim is backed by an enforcer | `test_retention_claim_matches_the_code` |
 | the console still tells the truth about storage | `test_the_console_limitations_still_match_the_storage_policy` |
 | the shipped bundle carries no credential | `test_artifact_scanner.py`, and the scan is proved to fail on planted keys |
+| a key reads only its own label's audit rows | `test_isolation.py::test_a_key_reads_only_the_rows_its_own_label_wrote`, and an admin reads every label |
+| a bulk export needs admin | `test_isolation.py::test_export_is_admin_only`, both the 403 and the 200 |
+| the rate-limit bucket is per credential and per address | `test_isolation.py::test_a_forged_forwarded_for_header_does_not_mint_a_bucket`, `test_two_keys_are_metered_separately` |
+| `/api/limits` describes the bucket the code uses | `test_documented_controls.py::test_the_limits_endpoint_describes_the_bucket_it_uses` |
+| the export and partition claims match the code | `test_documented_controls.py::test_the_export_claim_matches_the_code`, `..._the_partition_claim_matches_the_code` |
 
 The endpoint check reads the route table from the OpenAPI document rather than
 `app.routes`, because this FastAPI version keeps included routers as `_IncludedRouter`
@@ -152,7 +157,7 @@ environment has, so the full 48-viewport pass was re-run against the current bui
 locally on the API's allowed origin:
 
 ```
-48 viewports (12 widths 320-1920 x 4 heights), 4 tabs each
+48 viewports (12 widths 320-1920 x 4 heights), 4 tabs each, against the current build
 horizontalOverflow: false on all 48
 offenders: 0
 console errors: 0

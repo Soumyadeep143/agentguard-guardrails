@@ -32,6 +32,11 @@ Notes behind the row, so it cannot be read as better than it is:
   report `upgradeToPro=build-rate-limit`). No code defect is involved. The console is one
   release behind, and the readiness row below describes what is in the repository, not only
   what is serving.
+- **The console's key is a published identifier, not a secret**, and the code says so
+  (`PUBLIC_DEMO_KEY`). It carries `analyze`, `pipeline`, `events`, `benchmark` (read); no
+  admin, no `benchmark_run`, no bulk export. The audit log is partitioned by key label, so
+  it reads back only the rows it wrote. Measured before and after in
+  `DEPLOYMENT_REPORT.md`; pinned by `backend/tests/test_isolation.py` (12 tests).
 - **The shipped bundle is checked for credentials**, not assumed clean:
   `scripts/check_deployment_artifact.py` reports 0 credential-shaped values across 8 files,
   0 `filePathMap` entries, 0 env-shaped files, and 9 of 9 planted keys on the negative

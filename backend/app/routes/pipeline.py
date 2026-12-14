@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from app import config
 from app.routes.guard import caller_label, resolve_policy
+from app.security.api_keys import visible_labels
 from app.schemas import PipelineRequest
 from app.services import events, pipeline
 
@@ -31,13 +32,14 @@ async def run_pipeline(payload: PipelineRequest, request: Request):
         policy_name=policy_name,
         policy_source=policy_source,
     )
-    events.record_pipeline(result)
+    events.record_pipeline(result, key_label=caller_label(request))
     return JSONResponse(status_code=result["http_status"], content=result)
 
 
 @router.get("/pipeline/runs")
-async def pipeline_runs(limit: int = Query(20, ge=1, le=100)):
-    return {"items": events.list_pipeline_runs(limit), "limit": limit}
+async def pipeline_runs(request: Request, limit: int = Query(20, ge=1, le=100)):
+    caller = (getattr(request, "scope", {}) or {}).get("state", {}).get("api_key")
+    return {"items": events.list_pipeline_runs(limit, labels=visible_labels(caller)), "limit": limit}
 
 
 @router.get("/pipeline/stats")

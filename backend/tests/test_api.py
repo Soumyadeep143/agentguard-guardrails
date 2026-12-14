@@ -14,6 +14,22 @@ from app.main import app  # noqa: E402
 _SESSION_CLIENT = None
 
 
+@pytest.fixture(autouse=True)
+def _fresh_rate_limit_buckets():
+    """Every test starts with empty buckets.
+
+    The limiter is process state and buckets are now keyed by credential and address, so
+    tests that share a client also share a budget. Resetting keeps one test's burst from
+    turning the next test's request into a 429.
+    """
+    limiter = app.state.limiter
+    limiter.buckets.clear()
+    limiter.hits = 0
+    limiter.rejections = 0
+    yield
+    limiter.buckets.clear()
+
+
 @pytest.fixture(scope="session")
 def client():
     global _SESSION_CLIENT
@@ -293,14 +309,22 @@ def response_text(body):
 
 
 def analyze_as(client, ip, text="Summarise the invoice for finance."):
+    """A request from a simulated client address.
+
+    Distinct addresses only mean anything when the deployment is configured behind a
+    trusted proxy, so the rate-limit tests turn `TRUST_PROXY_HEADERS` on; the default is
+    covered separately by `test_a_forged_forwarded_for_header_does_not_mint_a_bucket`.
+    """
     return client.post(
         "/api/guard/analyze", json={"text": text, "source": "ratelimit-test"}, headers={"X-Forwarded-For": ip}
     )
 
 
-def test_analyze_is_rate_limited_per_client():
+def test_analyze_is_rate_limited_per_client(monkeypatch):
+    from app import config
     from app.main import app as fastapi_app
 
+    monkeypatch.setattr(config, "TRUST_PROXY_HEADERS", True)
     limits = fastapi_app.state.limiter.rules["/api/guard/analyze"]
     per_minute, burst = limits
     ip = "203.0.113.7"
@@ -326,15 +350,21 @@ def test_analyze_is_rate_limited_per_client():
     assert rejected.headers["retry-after"] == str(body["retry_after_seconds"])
 
 
-def test_a_different_client_has_its_own_budget():
+def test_a_different_client_has_its_own_budget(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "TRUST_PROXY_HEADERS", True)
     first = analyze_as(client_fixture(), "198.51.100.9")
     assert first.status_code == 200
     second = analyze_as(client_fixture(), "198.51.100.10")
     assert second.status_code == 200
 
 
-def test_pipeline_route_is_rate_limited():
+def test_pipeline_route_is_rate_limited(monkeypatch):
+    from app import config
     from app.main import app as fastapi_app
+
+    monkeypatch.setattr(config, "TRUST_PROXY_HEADERS", True)
 
     burst = fastapi_app.state.limiter.rules["/api/pipeline/run"][1]
     ip = "203.0.113.11"

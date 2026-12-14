@@ -154,7 +154,20 @@ async def limits(request: Request):
         },
         "max_body_bytes": config.MAX_BODY_BYTES,
         "max_text_chars": config.MAX_TEXT_CHARS,
-        "scope": "per client key (rightmost X-Forwarded-For hop) and per route, in process",
+        # Written to describe the code, not the intent. The bucket is per (credential
+        # fingerprint, client address, route); the address is the socket peer unless a
+        # trusted proxy is configured, because X-Forwarded-For is caller-supplied.
+        "scope": (
+            "per credential fingerprint, per client address and per route, in process. "
+            "The address is the socket peer; X-Forwarded-For is used only when "
+            "TRUST_PROXY_HEADERS is set. Not a defence against an attacker with many addresses."
+        ),
+        "bucket_key": {
+            "credential": "sha256 of the presented key, first 12 hex",
+            "address_source": "x-forwarded-for" if config.TRUST_PROXY_HEADERS else "socket peer",
+            "trust_proxy_headers": config.TRUST_PROXY_HEADERS,
+            "proxy_hops": config.PROXY_HOPS,
+        },
         "auth": {
             "mode": app.state.auth_mode,
             "keys_configured": len(app.state.key_store),
