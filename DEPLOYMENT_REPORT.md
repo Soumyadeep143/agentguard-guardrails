@@ -37,20 +37,32 @@ free slot (`8650e48`), and the pushes after it were refused.
 
 | Commit | Pushed (IST) | Vercel commit status | Deployment | Live console |
 |---|---|---|---|---|
-| `d1d8dd1` | 13 Dec, earlier | success | 2026-12-13T14:48:04Z, READY | was live until 19:45Z |
-| `8650e48` | 14 Dec 01:15 | success, "Deployment has completed" | 2026-12-13T19:45:50Z, READY | **live now**, bundle `main.20e9b73d.js` |
-| `2373069` | 14 Dec 01:18 | failure, "Deployment rate limited - retry in 24 hours." | none | not shipped |
-| `e7389fd` | 14 Dec 02:10 | failure, "Deployment rate limited - retry in 24 hours." | none | not shipped |
+| `d1d8dd1` | 13 Dec, earlier | success | 2026-12-13T14:48:04Z, READY | superseded |
+| `8650e48` | 14 Dec 01:15 | success, "Deployment has completed" | 2026-12-13T19:45:50Z, READY | superseded |
+| `2373069` | 14 Dec 01:18 | failure, "Deployment rate limited - retry in 24 hours." | none | never shipped |
+| `e7389fd` | 14 Dec 02:10 | failure, "Deployment rate limited - retry in 24 hours." | none | never shipped |
+| `d8de5c6` | 14 Dec 07:34 | success, "Deployment has completed" | 2026-12-14T02:04Z, READY | **live now** |
 
-Verified against the live console after `8650e48` went out, at 1440x900 and 320x568 with the
-benchmark tables loaded: API online, detector `agentguard-1.2.0`, 85.1% blocked or held, 64.1%
-blocked, 2.4% false positives, and the corrected limitation text present ("Retention is 5,000
-rows") with the old "stores payloads in plain text" sentence gone.
+`d8de5c6` is `main` at the time of writing, so the console is current with the repository for
+the first time since `d1d8dd1`. The 320px overflow fix (`2373069`) shipped with it, and the
+build after it got a slot: the rate limit frees capacity occasionally rather than blocking for
+a full 24 hours, so a refused push costs nothing and the next real commit is another chance.
 
-The 320px overflow is **still present in production** (document scrollWidth 330 against a 320
-viewport), which is the expected result: `8650e48` predates the CSS fix. The same page built
-from `2373069` measures 320 on 320 locally. That pairing is the evidence that the fix is
-correct and simply has not shipped.
+Verified against the live console after `d8de5c6` went out, at 320x568, 390x844 and 1440x900
+with the benchmark tables loaded:
+
+| Check | Result |
+|---|---|
+| Document width vs viewport | 320 / 320, 390 / 390, 1440 / 1440, zero overflowing elements outside a scroll container |
+| The CSS fix is in the deployed bundle | `main.a3543e04.css` contains `minmax(min(320px,100%)` and no longer contains `repeat(auto-fit,minmax(320px,1fr))` |
+| Tables rendered | 2 on every viewport |
+| API | online, `agentguard-1.2.0`, 85.1% blocked or held, 64.1% blocked, 2.4% false positives |
+| Corrected limitation text | present ("Retention is 5,000 rows"); the old "stores payloads in plain text" sentence is gone |
+
+Worth noting for anyone verifying a CSS-only change: the **JS** bundle hash did not change
+(`main.20e9b73d.js` before and after), because the fix is in `App.css`. Checking the JS hash
+would have looked like the deploy had not landed. The CSS filename and its contents are the
+evidence.
 
 **Operational lesson: the deployment list is not a health check; the commit status on the
 pushed SHA is.** An empty deployment list is consistent with a refused build, and a refused
