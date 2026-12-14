@@ -1,41 +1,93 @@
 # Roadmap
 
-Order matters: P0 is finished and verified before P1 starts, and P2 only after that.
-"Verified" means the live deployment shows it, not that the code exists.
+Status vocabulary is the one the master directive uses: **NOT STARTED**, **AUDITING**,
+**IMPLEMENTING**, **TESTING**, **BLOCKED**, **VERIFIED**. "VERIFIED" means the live
+deployment shows it and a test pins it, not that the code exists.
 
-## P0 - a guardrail that holds up to review
+## Readiness row (PART 10)
+
+| Project | P0 | P1 | P2 | API | Security | Responsive | Tests | Deployment |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AgentGuard | VERIFIED | VERIFIED | PARTIAL | VERIFIED (23 paths + SDK) | VERIFIED | VERIFIED (48/48, 320px fixed) | VERIFIED (128/128) | BLOCKED: console build rate limit; API VERIFIED at `agentguard-1.2.0` |
+
+Notes behind the row, so it cannot be read as better than it is:
+
+- **P0 VERIFIED.** Every P0 item from the directive has a control, a test and a live check:
+  threat model, enforcement at the request boundary, size and content-type validation,
+  malformed-input handling, log protection, authentication, rate limits on every route,
+  fail-open prevented unless configured, blocked/allowed/errored accounting, versioned rules
+  and classifier, stated classifier limits, FP and FN regression tests.
+- **Tenant isolation: NOT APPLICABLE, stated.** One key set, one event store, one rate-limit
+  budget. The directive says to add it only if more than one customer is supported, and the
+  product is single-tenant by construction. `SECURITY_REVIEW.md` section 7 item 9 says what
+  would have to change to make it multi-tenant, so the omission is a decision rather than an
+  oversight.
+- **P2 PARTIAL.** Adversarial suite and policy version comparison are done. The rest is
+  listed below with a reason each.
+- **Deployment BLOCKED** on the Vercel account's build rate limit, not on the code. The API
+  is live and current; the console is one commit behind `main`. See `DEPLOYMENT_REPORT.md`.
+
+## P0 - a guardrail that holds up to review: VERIFIED
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Written threat model | PASS | `THREAT_MODEL.md` |
-| Guardrail at the real request boundary | PASS | `/api/pipeline/run` returns `downstream.invoked: false`; model counter unchanged |
-| Request size cap (64 KB, streamed) | PASS | 413 local and deployed |
-| Content-type validation (415) | PASS | `test_non_json_body_is_rejected` |
-| Malformed JSON returns 422, never 500 | PASS | Pydantic path, `test_malformed_body_is_a_client_error` |
-| No fail-open unless configured | PASS | `FAIL_MODE=closed`, `test_analysis_fails_closed_without_the_classifier` |
-| API keys with scopes | PASS | `SECURITY_REVIEW.md`, auth tests |
-| Rules and model versioning | PASS | `rules_version` on `/health`, `/api/meta`, every decision |
-| Allowed / blocked / errored counted separately | PASS | `requests` table, `/api/events/stats` |
-| Classifier limits explained in the product | PASS | console limits panel + `SECURITY_REVIEW.md` |
-| Regression tests for false positives and false negatives | PASS | `tests/test_fp_fn_regression.py` |
-| Tenant isolation statement | PASS (not applicable, single tenant) | `SECURITY_REVIEW.md` |
-| Docs: requirements, architecture, security review, roadmap | PASS | this file and its siblings |
+| Written threat model | VERIFIED | `THREAT_MODEL.md`, T1-T18 |
+| Guardrail at the real request boundary | VERIFIED | `/api/pipeline/run` returns `downstream.invoked: false`; model counter unchanged |
+| Request size cap (64 KB, streamed) | VERIFIED | 413 local and deployed |
+| Content-type validation (415), including a missing header | VERIFIED | `test_non_json_body_is_rejected`, `test_a_body_with_no_content_type_is_refused` |
+| Malformed input returns 422, never 500 | VERIFIED | nine pipeline body shapes pinned in `tests/test_hardening.py` |
+| No fail-open unless configured | VERIFIED | `FAIL_MODE=closed` at every pipeline stage; `fail_open_configured` is visible when it is set |
+| API keys with scopes | VERIFIED | `SECURITY_REVIEW.md` section 2, auth tests |
+| Rate limits on every `/api/` route | VERIFIED | prefix and default rules; `test_no_api_route_ships_without_a_bucket` |
+| Rules and model versioning | VERIFIED | `rules_version` and `model_version` on `/health`, `/api/meta`, every decision |
+| Allowed / blocked / errored counted separately | VERIFIED | `requests` table, `/api/events/stats`, `/api/metrics` |
+| Classifier limits explained in the product | VERIFIED | console limits panel, `SECURITY_REVIEW.md` section 6 |
+| Regression tests for false positives and false negatives | VERIFIED | `tests/test_fp_fn_regression.py` plus the generated set |
+| Retention, redaction and deletion | VERIFIED | `EVENTS_MAX_ROWS`, `EVENTS_RETENTION_DAYS`, `REDACTION_ENABLED`, `STORE_PAYLOAD_TEXT`, `MAX_STORED_TEXT_CHARS`, `DELETE /api/admin/events/{id}`, `POST /api/admin/events/purge` |
+| Documentation drift cannot return quietly | VERIFIED | `tests/test_documented_controls.py` |
 
-## P1 - the parts a reviewer asks for next
+## P1 - what makes it adoptable: VERIFIED
 
-1. Frontend component tests with React Testing Library, on the console's decision,
-   audit and pipeline views. Not started.
-2. Durable audit storage (persistent disk or external DB) so a restart does not erase
-   evidence. Blocked on the no-purchase constraint; a free external Postgres is the
-   likely route.
-3. Multi-instance-safe rate limiting (shared counter) instead of in-process buckets.
-4. Client IP resolution that does not trust a spoofable `X-Forwarded-For` chain.
-5. A held-out red-team corpus the team has not tuned against, reported separately from
-   the curated one.
+| Item | Status | Where |
+| --- | --- | --- |
+| Developer API keys with scopes | VERIFIED | `app/security/api_keys.py`, `scripts/manage_keys.py` |
+| Request inspection with per-signal evidence | VERIFIED | `POST /api/guard/analyze`, console Inspect tab |
+| Rule-level explanations | VERIFIED | `GET /api/rules` (id, category, weight, description, pattern) |
+| Security event dashboard | VERIFIED | console Audit log tab, `GET /api/events` |
+| Event search and filters | VERIFIED | `q`, `category`, `source`, `since`, `until`, `min_score`, `max_score`, `offset`, `total`, `has_more` |
+| Configurable detection policies | VERIFIED | `strict` / `balanced` / `permissive`, per request |
+| Per-application policies | VERIFIED | `AGENTGUARD_APP_POLICIES`, pinned with `!`, `policy_source` on every decision |
+| Safe event export | VERIFIED | `GET /api/events/export?format=csv or json` |
+| Usage and request metrics | VERIFIED | `GET /api/metrics` with latency percentiles |
+| FastAPI integration middleware | VERIFIED | `sdk/agentguard/middleware.py`, tested against production |
+| Python SDK | VERIFIED | `sdk/`, `pip install ./sdk` |
+| Example integration with an LLM application | VERIFIED | `examples/fastapi_llm_app.py`, imported by the test suite |
+| Policy testing interface | VERIFIED | `POST /api/policies/test`, dry run, writes nothing |
 
-## P2 - later
+## P2 - differentiation, honestly partial
 
-1. Semantic detector (embedding similarity to known attack shapes) as a fourth signal.
-2. Multi-turn conversation inspection with state.
-3. Webhook or queue delivery of block events to a SIEM.
-4. Per-tenant configuration of thresholds and rule packs.
+| Item | Status | Note |
+| --- | --- | --- |
+| Adversarial test suite | VERIFIED | `backend/ml/adversarial.py`, 384 generated attacks, ceilings pinned, scope caveat beside the number |
+| Policy version comparison | VERIFIED | `policy_version` on every decision; `POST /api/policies/compare` |
+| Multi-model security evaluation | NOT STARTED | Needs provider keys and spend; not started deliberately |
+| Custom detection rules | NOT STARTED | Would need rule authoring, validation and a re-evaluation path before it is safe to offer |
+| Webhook notifications | NOT STARTED | Needs a delivery path with retries and signing, not a one-line POST |
+| Team-level access controls | NOT STARTED | Depends on the tenancy decision above; meaningless before it |
+| Integration with security monitoring platforms | NOT STARTED | Follows webhooks |
+| Optional managed security gateway | NOT STARTED | A hosting and support commitment, not a feature |
+
+## Rejected, with reasons
+
+| Item | Why not |
+| --- | --- |
+| Multi-tenancy now | The directive says choose the simplest secure design that meets the requirement. One tenant is that design; `SECURITY_REVIEW.md` states exactly what would need per-tenant scoping before offering it to several customers |
+| Frontend component tests (React Testing Library) | Still the honest gap. The console is covered by the 48-viewport harness and manual checks; a component layer is the next testing step, not a substitute for the responsive evidence |
+| Durable audit storage | Needs a paid Render disk. Documented as a limit rather than worked around, because a fake durability claim is worse than an ephemeral store that says so |
+
+## Operational follow-ups
+
+1. Console deploy: blocked on the Vercel account build rate limit. The commit status on the
+   pushed SHA is the health check; the deployment list is not.
+2. Shared rate-limit state if more than one instance ever runs (Redis or similar).
+3. Client IP resolution that does not trust a spoofable `X-Forwarded-For` chain.

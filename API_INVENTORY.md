@@ -4,6 +4,10 @@ One row per feature, traced from the console to the running backend. "Verified" 
 response body was inspected, not that a button exists. Validation, error handling and
 timeouts are listed per row.
 
+Status vocabulary follows the master directive: **Verified** (called live and the response
+inspected), **Missing**, **Broken**, **Blocked**. Every row below is Verified against the
+deployed API at `agentguard-1.2.0` unless the row says otherwise.
+
 | Feature | Endpoint | Backend implementation | Frontend integration | Validation | Response schema handling | Loading / empty / error | Timeout & retry | Status |
 |---|---|---|---|---|---|---|---|---|
 | Inspect one piece of text | `POST /api/guard/analyze` | `app/routes/guard.py` → `detectors/engine.analyze` (rules, heuristics, classifier, fusion) | `AnalyzePanel` → `api.analyze` | Pydantic: `text` 1-100000 chars, 422 otherwise; body truncated at `MAX_TEXT_CHARS` and flagged with `truncated` | Typed via `AnalyzeResponse`; console reads decision, score, scoring, matches, heuristics, classifier, explanation | Spinner while running; empty state before first run; `Failure` block with retry on error | 30 s client timeout, abort → typed `ApiError`; manual retry | PASS |
