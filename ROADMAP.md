@@ -82,8 +82,22 @@ Notes behind the row, so it cannot be read as better than it is:
 | Item | Why not |
 | --- | --- |
 | Multi-tenancy now | The directive says choose the simplest secure design that meets the requirement. One tenant is that design; `SECURITY_REVIEW.md` states exactly what would need per-tenant scoping before offering it to several customers |
-| Frontend component tests (React Testing Library) | Still the honest gap. The console is covered by the 48-viewport harness and manual checks; a component layer is the next testing step, not a substitute for the responsive evidence |
 | Durable audit storage | Needs a paid Render disk. Documented as a limit rather than worked around, because a fake durability claim is worse than an ephemeral store that says so |
+
+## Next test investment
+
+**Frontend component tests with React Testing Library** on the console's decision view, audit
+row expansion and pipeline trace. This is the one honest testing gap left: the console is
+covered by the 48-viewport responsive harness and by manual checks against the live API, and
+neither of those asserts what the component does with a given response. A component layer is
+the next test investment, and it does not replace the responsive evidence, which measures
+layout rather than behaviour.
+
+What it should cover first, in order of risk: `ResultView` rendering a block, a review and an
+allow from fixed payloads; `AuditLog` expanding a row whose stored text is empty
+(`STORE_PAYLOAD_TEXT=false`) without rendering "undefined"; `PipelinePanel` showing
+`downstream.invoked: false` as a decision rather than an error; and the offline banner
+appearing when the API is unreachable and disappearing when it returns.
 
 ## Operational follow-ups
 
